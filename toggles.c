@@ -74,6 +74,9 @@ gboolean toggle_function(AppContext *app, ToggleType toggle_type, GtkCheckMenuIt
         case TOGGLE_SNMP_PAYLOAD:
             snprintf(command_buffer, sizeof(command_buffer), "snmp enable %s", state_str);
             break;
+        case TOGGLE_HOST_ANALYSIS:
+            snprintf(command_buffer, sizeof(command_buffer), "hosts %s", state_str);
+            break;
         case TOGGLE_SNMP_TICKER:
             snprintf(command_buffer, sizeof(command_buffer), "snmp ticker %s", state_str);
             break;
@@ -179,6 +182,9 @@ void setup_menu_toggle(GtkWidget *menu_item, AppContext *app, ToggleType type, g
             break;
         case TOGGLE_SNMP_PAYLOAD:
             app->ui.toggle_snmp_payload = menu_item;
+            break;
+        case TOGGLE_HOST_ANALYSIS:
+            app->ui.toggle_host_analysis = menu_item;
             break;
         case TOGGLE_SNMP_TICKER:
             app->ui.toggle_snmp_ticker = menu_item;

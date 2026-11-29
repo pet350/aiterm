@@ -55,6 +55,7 @@ typedef struct {
 // Function prototypes
 gboolean host_db_init(AppContext *app);
 void host_db_shutdown(AppContext *app);
+void host_db_save_event(AppContext *app, const char *hostname, const char *metric, time_t at, const char *message);
 void host_db_save_local(AppContext *app, const HostDetails *host);
 void host_db_save_snmp(AppContext *app, const HostSnmpObservation *observation);
 void host_db_save_schedule(AppContext *app, const char *hostname, gboolean enabled);

@@ -1050,7 +1050,6 @@ void update_snmp_ticker_payload(AppContext *app, const char *payload_summary) {
 
 // Self explainatory!! Totally Revised 0.9.4
 void setup_gui(AppContext *app) {
-    apply_custom_theme();
 
     char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
     char *cy      = g_strdup(global_app->ansi.cyan);
@@ -1058,6 +1057,13 @@ void setup_gui(AppContext *app) {
     char *gr      = g_strdup(global_app->ansi.green);
     char *red     = g_strdup(global_app->ansi.red);
     char *nml     = g_strdup(global_app->ansi.normal);
+
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sGUI%s] %sApply custom theme.%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
+    apply_custom_theme();
+
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sGUI%s] %sCreate window framework.%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
 
     // 1. Create Window Base Framework
     app->gui.window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -1077,6 +1083,9 @@ void setup_gui(AppContext *app) {
                            G_CALLBACK(idle_event_after), app);
     g_signal_connect(app->gui.window, "key-press-event",
                            G_CALLBACK(on_window_key_press), app);
+
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sGUI%s] %sSetting Icon.%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
     set_icon(app);
 
     GdkScreen *screen = gtk_window_get_screen(GTK_WINDOW(app->gui.window));
@@ -1087,6 +1096,11 @@ void setup_gui(AppContext *app) {
     gtk_widget_set_app_paintable(app->gui.window, TRUE);
 
     // Updated 0.9.7-delta Setting WM_ROLE and WM_CLASS
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sGUI%s] %sSetting role: [%s%s%s], and class [%s%s%s] %s\n",
+	lt_pl, nml, cy, nml, gr,
+	red, AITERM_WM_ROLE, gr,
+	red, AITERM_WM_CLASS, gr, nml);
+ 
     gtk_window_set_title(GTK_WINDOW(app->gui.window), "AI-Term C/GTK Edition");
     gtk_window_set_role(GTK_WINDOW(app->gui.window), AITERM_WM_ROLE);
     gtk_window_set_wmclass(GTK_WINDOW(app->gui.window), AITERM_WM_CLASS, "Aiterm");

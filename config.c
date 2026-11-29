@@ -26,6 +26,7 @@
 #include "config.h"
 #include "menu.h"
 #include "environment.h"
+#include "host_analysis.h"
 
 static const char *CONFIG_FILE_VERSION="1.3";
 
@@ -154,6 +155,7 @@ void save_config(AppContext *app) {
     fprintf(fp, "noise_filter_enabled=%d\n", app->sys.noise_filter_enabled);
     fprintf(fp, "debug_mode=%d\n", app->sys.debug_mode);
     fprintf(fp, "send_snmp_payload=%d\n", app->SnmpContext.enable_gemini_feed);
+    fprintf(fp, "host_analysis_enabled=%d\n", app->idle.suspended ? app->idle.saved_host_analysis : host_analysis_is_enabled(app));
     fprintf(fp, "snmp_ticker_enabled=%d\n", app->sys.snmp_ticker_enabled);
     fprintf(fp, "snmp_poll_interval=%d\n",app->SnmpContext.poll_interval_sec);
     fprintf(fp, "xml_tagging=%d\n", app->xml.tagging_enabled);
@@ -409,6 +411,10 @@ void load_config(AppContext *app) {
                 const char *SnmpContext_enable_gemini_feed_val = app->SnmpContext.enable_gemini_feed  ? ON_VAL(app) : OFF_VAL(app);
                 DEBUG_PRINT("%s  Send SNMP Payload: [%s]%s\n", LOADED_PREFIX(app),
 			SnmpContext_enable_gemini_feed_val, app->ansi.normal);
+        } else if (strstr(line, "host_analysis_enabled=")) {
+                gboolean enabled = atoi(strchr(line, '=') + 1) != 0;
+                if (app->idle.suspended) app->idle.saved_host_analysis = enabled;
+                else host_analysis_set_enabled(app, enabled);
         } else if (strstr(line, "snmp_ticker_enabled=")) {
                 app->sys.snmp_ticker_enabled = atoi(strchr(line, '=') + 1);
                 const char *snmp_ticker_enabled_val = app->sys.snmp_ticker_enabled ? ON_VAL(app) : OFF_VAL(app);

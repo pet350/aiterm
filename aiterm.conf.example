@@ -34,3 +34,6 @@ db_pass={db Encrypted password with AES-256-CBC, use ./aiterm --master=<master k
 # Database Name
 db_name={database name. Example: aiterm_db}
 
+
+# Host Analysis (1 enabled, 0 disabled)
+host_analysis_enabled=1

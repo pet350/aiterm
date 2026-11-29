@@ -34,6 +34,7 @@
 #include "auto_chunk.h"
 #include "snmp_manager.h"
 #include "host_analysis.h"
+#include "host_report.h"
 #include "menu.h"
 
 AppContext *global_app = NULL;
@@ -101,6 +102,7 @@ int main(int argc, char *argv[]) {
     DEBUG_PRINT("[%s DEBUG %s]: [%sMAIN%s] %sInvoking load_config...%s \n",
         app->ansi.lt_purple, app->ansi.normal, app->ansi.yellow, app->ansi.normal,
         app->ansi.lt_purple, app->ansi.normal);
+    host_analysis_set_enabled(app, TRUE);
     load_config(app);
     DEBUG_PRINT("[%s DEBUG %s]: [%sMAIN%s] %sDone! load_config sequence is now complete.%s\n",
         app->ansi.lt_purple, app->ansi.normal, app->ansi.yellow, app->ansi.normal,
@@ -248,6 +250,7 @@ int main(int argc, char *argv[]) {
     if (host_analysis_init(app) == 0) {
         host_db_init(app);
         host_analysis_start(app);
+        host_report_init(app);
     }
 
     // 17.1: Sync all Booleans
@@ -265,6 +268,7 @@ int main(int argc, char *argv[]) {
         app->ansi.lt_purple, app->ansi.normal, app->ansi.yellow, app->ansi.normal,
         app->ansi.lt_purple, app->ansi.normal);
 
+    host_report_shutdown(app);
     auto_chunk_shutdown(app);
 
     // Restore any temporarily suspended toggle states before the final DB

@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include "host_db.h"
+#include "host_analyzer.h"
 #include "host_analysis.h"
 #include "host_linux_remote.h"
 
@@ -174,7 +175,7 @@ HostDetails *host_analysis_find_or_create_locked(HostAnalysisContext *ctx,
 /* Refresh local host data independently of SNMP. Collect before locking. */
 static void host_analysis_refresh_local(AppContext *app)
 {
-    if (!app || !app->host_analysis.initialized) return;
+    if (!app || !app->host_analysis.initialized || !host_analysis_is_enabled(app)) return;
     HostDetails local_host;
     read_local_host(&local_host);
     host_analysis_collect_systemd(&local_host);
@@ -211,7 +212,7 @@ static void host_analysis_refresh_local(AppContext *app)
  * Never hold both locks, poll SNMP, or run external commands here. */
 static void import_snmp(AppContext *app, gboolean persist_samples)
 {
-    if (!app || !app->host_analysis.initialized) return;
+    if (!app || !app->host_analysis.initialized || !host_analysis_is_enabled(app)) return;
     GArray *samples = g_array_new(FALSE, FALSE, sizeof(SnmpHost));
     if (app->SnmpContext.initialized) {
         pthread_mutex_lock(&app->SnmpContext.lock);
@@ -279,7 +280,7 @@ void host_analysis_import_snmp(AppContext *app)
 /* Full refresh entry point for manual requests and the periodic timer. */
 void host_analysis_refresh_all(AppContext *app)
 {
-    if (!app || !app->host_analysis.initialized) return;
+    if (!app || !app->host_analysis.initialized || !host_analysis_is_enabled(app)) return;
     host_analysis_refresh_local(app);
     import_snmp(app, TRUE);
 }
@@ -288,6 +289,25 @@ void host_analysis_refresh_all(AppContext *app)
 void host_analysis_analyze_all(AppContext *app)
 {
     host_analysis_refresh_all(app);
+}
+
+gboolean host_analysis_is_enabled(AppContext *app)
+{
+    return app && g_atomic_int_get(&app->sys.host_analysis_enabled);
+}
+
+void host_analysis_set_enabled(AppContext *app, gboolean enabled)
+{
+    if (!app) return;
+    HostAnalysisContext *ctx = &app->host_analysis;
+    if (ctx->initialized) pthread_mutex_lock(&ctx->mutex);
+    gboolean changed = host_analysis_is_enabled(app) != !!enabled;
+    g_atomic_int_set(&app->sys.host_analysis_enabled, !!enabled);
+    if (ctx->initialized) {
+        if (changed && enabled && ctx->analyzer_running) ctx->analyzer_requested = TRUE;
+        pthread_cond_broadcast(&ctx->condition);
+        pthread_mutex_unlock(&ctx->mutex);
+    }
 }
 
 static void *host_analysis_collector_main(void *argument)
@@ -299,6 +319,12 @@ static void *host_analysis_collector_main(void *argument)
         struct timespec deadline;
         int wait_result = 0;
 
+        pthread_mutex_lock(&context->mutex);
+        while (context->running && !host_analysis_is_enabled(app))
+            pthread_cond_wait(&context->condition, &context->mutex);
+        gboolean active = context->running;
+        pthread_mutex_unlock(&context->mutex);
+        if (!active) break;
         host_analysis_refresh_all(app);
 
         pthread_mutex_lock(&context->mutex);
@@ -309,7 +335,7 @@ static void *host_analysis_collector_main(void *argument)
 
         clock_gettime(CLOCK_REALTIME, &deadline);
         deadline.tv_sec += context->refresh_interval ? context->refresh_interval : 300;
-        while (context->running && wait_result != ETIMEDOUT)
+        while (context->running && host_analysis_is_enabled(app) && wait_result == 0)
             wait_result = pthread_cond_timedwait(&context->condition,
                                                  &context->mutex, &deadline);
         gboolean keep_running = context->running;
@@ -329,6 +355,7 @@ static gboolean ssh_schedule_tick(gpointer data)
     AppContext *app = data;
     HostAnalysisContext *ctx = &app->host_analysis;
     if (!ctx->initialized || !ctx->running) return G_SOURCE_REMOVE;
+    if (!host_analysis_is_enabled(app)) return G_SOURCE_CONTINUE;
     for (guint i = 0; ctx->ssh_schedule_hosts && i < ctx->ssh_schedule_hosts->len; i++) {
         const char *hostname = g_ptr_array_index(ctx->ssh_schedule_hosts, i);
         GError *error = NULL;
@@ -440,6 +467,7 @@ void host_analysis_start(AppContext *app)
     pthread_mutex_lock(&context->mutex);
     context->collector_started = TRUE;
     pthread_mutex_unlock(&context->mutex);
+    host_analyzer_start(app);
     if (!context->ssh_schedule_source)
         context->ssh_schedule_source = g_timeout_add_seconds(300, ssh_schedule_tick, app);
 }
@@ -462,6 +490,7 @@ void host_analysis_stop(AppContext *app)
     context->collector_started = FALSE;
     pthread_mutex_unlock(&context->mutex);
 
+    host_analyzer_stop(app);
     if (join_thread)
         pthread_join(context->collector_thread, NULL);
     if (context->ssh_schedule_source) {
@@ -481,6 +510,7 @@ void host_analysis_shutdown(AppContext *app)
         return;
 
     host_analysis_stop(app);
+    host_analyzer_destroy(app);
     if (context->ssh_schedule_source) {
         g_source_remove(context->ssh_schedule_source);
         context->ssh_schedule_source = 0;
@@ -612,7 +642,7 @@ gchar *host_analysis_format_filtered(AppContext *app, const char *pattern, guint
     for (guint i = 0; i < count; ++i)
         if (host_analysis_matches(&snapshot[i], pattern, sources)) ++matched;
     g_string_append_printf(out, "Collector: %s | Hosts: %u of %u\n",
-                           running ? "running" : "stopped", matched, count);
+                           running ? (host_analysis_is_enabled(app) ? "running" : "suspended") : "stopped", matched, count);
     if (!matched) g_string_append(out, "No matching host observations.\n");
     for (guint i = 0; i < count; ++i) {
         const HostDetails *host = &snapshot[i];
@@ -750,6 +780,7 @@ gchar *host_analysis_format_status(AppContext *app)
         strftime(when, sizeof(when), "%Y-%m-%d %H:%M:%S %Z", &tm_value);
     return g_strdup_printf(
         "========== Host Analysis Status ==========\n"
+        "Enabled            : %s\n"
         "Collector          : %s\n"
         "Refresh interval   : %u seconds\n"
         "Host records       : %u local, %u SNMP-only, %u other\n"
@@ -758,7 +789,8 @@ gchar *host_analysis_format_status(AppContext *app)
         "SNMP OID targets   : %u configured, %u active, %u sampled\n"
         "SNMP host import   : %u hosts, %u observations\n"
         "==========================================\n",
-        running ? "running" : "stopped", interval, local, snmp, other,
+        host_analysis_is_enabled(app) ? "yes" : "no",
+        running ? (host_analysis_is_enabled(app) ? "running" : "suspended") : "stopped", interval, local, snmp, other,
         when, app->SnmpContext.initialized ? "yes" : "no",
         configured, active, sampled, snmp_hosts, imported);
 }

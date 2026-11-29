@@ -149,6 +149,7 @@ typedef struct {
     char *prompt;
     char *terminal_context;
     gboolean directives;
+    gboolean read_only;
     AIProviderAsyncCallback callback;
     gpointer user_data;
 } AIProviderAsyncJob;
@@ -199,6 +200,8 @@ static gpointer ai_provider_async_worker(gpointer data) {
 
     if (job->directives) {
         raw_response = ai_provider_send_directives_locked(job->app);
+    } else if (job->read_only) {
+        raw_response = provider_send_direct_types(job->app, job->prompt, job->terminal_context, FALSE, TAG_USER, TAG_LOG_DUMP);
     } else {
         raw_response = ai_provider_send_with_context_types(
             job->app, job->prompt, job->terminal_context, TAG_USER, TAG_LOG_DUMP);
@@ -222,7 +225,7 @@ static gpointer ai_provider_async_worker(gpointer data) {
     result->callback = job->callback;
     result->user_data = job->user_data;
 
-    g_main_context_invoke(NULL, ai_provider_async_complete, result);
+    g_idle_add(ai_provider_async_complete, result);
 
     g_free(job->prompt);
     g_free(job->terminal_context);
@@ -234,6 +237,7 @@ static gboolean ai_provider_queue_async(AppContext *app,
                                          const char *prompt,
                                          const char *terminal_context,
                                          gboolean directives,
+                                         gboolean read_only,
                                          AIProviderAsyncCallback callback,
                                          gpointer user_data) {
     if (!app)
@@ -244,6 +248,7 @@ static gboolean ai_provider_queue_async(AppContext *app,
     job->prompt = prompt ? g_strdup(prompt) : NULL;
     job->terminal_context = terminal_context ? g_strdup(terminal_context) : NULL;
     job->directives = directives;
+    job->read_only = read_only;
     job->callback = callback;
     job->user_data = user_data;
 
@@ -266,7 +271,12 @@ gboolean ai_provider_send_with_context_async(AppContext *app, const char *prompt
     if (!app || !prompt)
         return FALSE;
 
-    return ai_provider_queue_async(app, prompt, terminal_context, FALSE, callback, user_data);
+    return ai_provider_queue_async(app, prompt, terminal_context, FALSE, FALSE, callback, user_data);
+}
+
+gboolean ai_provider_send_report_async(AppContext *app, const char *prompt,
+                                       const char *context, AIProviderAsyncCallback callback, gpointer data) {
+    return app && prompt && ai_provider_queue_async(app,prompt,context,FALSE,TRUE,callback,data);
 }
 
 gboolean ai_provider_send_directives_async_locked(AppContext *app,
@@ -277,7 +287,7 @@ gboolean ai_provider_send_directives_async_locked(AppContext *app,
 
     app->provider_runtime.directives_pending = TRUE;
 
-    if (!ai_provider_queue_async(app, NULL, NULL, TRUE, callback, user_data)) {
+    if (!ai_provider_queue_async(app, NULL, NULL, TRUE, FALSE, callback, user_data)) {
         app->provider_runtime.directives_pending = FALSE;
         g_cond_broadcast(&app->provider_runtime.cond);
         return FALSE;

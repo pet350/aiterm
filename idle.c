@@ -17,6 +17,7 @@
 #include "ai_retry.h"
 #include "commands.h"
 #include "toggles.h"
+#include "host_analysis.h"
 
 #define IDLE_DEFAULT_TIMEOUT_MINUTES 10U
 #define IDLE_CHECK_INTERVAL_MS       1000U
@@ -39,6 +40,7 @@ void idle_save_toggle_state(AppContext *app)
     app->idle.saved_session_read_global   = app->session.read_from_global;
     app->idle.saved_session_write_global  = app->session.write_to_global;
     app->idle.saved_snmp_payload          = app->SnmpContext.enable_gemini_feed;
+    app->idle.saved_host_analysis = host_analysis_is_enabled(app);
     app->idle.saved_snmp_ticker           = app->sys.snmp_ticker_enabled;
     app->idle.saved_ai_retry               = app->retry_config.is_enabled;
     app->idle.saved_session_config         = app->sys.load_from_session;
@@ -57,6 +59,7 @@ void idle_force_toggles_off(AppContext *app)
     app->session.read_from_global       = FALSE;
     app->session.write_to_global        = FALSE;
     app->SnmpContext.enable_gemini_feed = FALSE;
+    host_analysis_set_enabled(app, FALSE);
     app->sys.snmp_ticker_enabled        = FALSE;
     app->retry_config.is_enabled        = FALSE;
     app->sys.load_from_session          = FALSE;
@@ -87,6 +90,7 @@ void idle_restore_toggle_state(AppContext *app)
     app->session.read_from_global       = app->idle.saved_session_read_global;
     app->session.write_to_global        = app->idle.saved_session_write_global;
     app->SnmpContext.enable_gemini_feed = app->idle.saved_snmp_payload;
+    host_analysis_set_enabled(app, app->idle.saved_host_analysis);
     app->sys.snmp_ticker_enabled        = app->idle.saved_snmp_ticker;
     app->retry_config.is_enabled        = app->idle.saved_ai_retry;
     app->sys.load_from_session          = app->idle.saved_session_config;
@@ -128,6 +132,7 @@ void idle_sync_toggle_menu(AppContext *app)
     IDLE_SET_MENU(app->ui.toggle_session_read_global, app->session.read_from_global);
     IDLE_SET_MENU(app->ui.toggle_session_write_global, app->session.write_to_global);
     IDLE_SET_MENU(app->ui.toggle_snmp_payload, app->SnmpContext.enable_gemini_feed);
+    IDLE_SET_MENU(app->ui.toggle_host_analysis, host_analysis_is_enabled(app));
     IDLE_SET_MENU(app->ui.toggle_snmp_ticker, app->sys.snmp_ticker_enabled);
     IDLE_SET_MENU(app->ui.toggle_session_config, app->sys.load_from_session);
 
