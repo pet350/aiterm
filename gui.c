@@ -724,23 +724,44 @@ void on_copy_clicked(GtkButton *button, gpointer data) {
 void set_icon(AppContext *app) {
     GError *icon_error = NULL;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    char *lt_pl = g_strdup(global_app->ansi.lt_purple);
+    char *cy    = g_strdup(global_app->ansi.cyan);
+    char *yl    = g_strdup(global_app->ansi.yellow);
+    char *gr    = g_strdup(global_app->ansi.green);
+    char *red   = g_strdup(global_app->ansi.red);
+    char *nml   = g_strdup(global_app->ansi.normal);
 
-    GdkPixbuf *icon = gdk_pixbuf_new_from_resource("/com/aiterm/app/aiterm-icon.png", &icon_error);
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sICON TRACE%s] %sANSI strings allocated%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
+
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sICON TRACE%s] %sEntering gdk_pixbuf_new_from_resource()%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
+
+    GdkPixbuf *icon = gdk_pixbuf_new_from_resource(
+        "/com/aiterm/app/aiterm-icon.png", &icon_error);
+
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sICON TRACE%s] %sReturned from gdk_pixbuf_new_from_resource()%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
 
     if (icon) {
+        DEBUG_PRINT("[ %sDEBUG%s ]: [%sICON TRACE%s] %sEntering gtk_window_set_icon()%s\n",
+		lt_pl, nml, cy, nml, gr, nml);
+
         gtk_window_set_icon(GTK_WINDOW(app->gui.window), icon);
+
+        DEBUG_PRINT("[ %sDEBUG%s ]: [%sICON TRACE%s] %sEntering g_object_unref()%s\n",
+		lt_pl, nml, cy, nml, gr, nml);
+
         g_object_unref(icon);
+
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sEmbedded icon%s]: %sloaded from GResource successfully.%s\n",
-	    lt_pl, nml, cy, nml, gr, nml);
+            lt_pl, nml, cy, nml, gr, nml);
     } else {
-        g_warning("Could not load embedded icon: %s", icon_error->message);
-        if (icon_error) g_error_free(icon_error);
+        g_warning("Could not load embedded icon: %s",
+            icon_error ? icon_error->message : "Unknown error");
+
+        if (icon_error)
+            g_error_free(icon_error);
     }
 
     g_free(lt_pl);
@@ -1139,6 +1160,9 @@ void setup_gui(AppContext *app) {
     // Allocate our initial bootup console instance inside the array matrix
     add_terminal_tab(app);
     
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sGUI%s] %sCreate Token Tracker.%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
+
     // --- RIGHT PANE (AI History Console View with Token Tracker Bar) ---
     GtkWidget *right_vbox = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
 
@@ -1156,6 +1180,9 @@ void setup_gui(AppContext *app) {
     gtk_box_pack_start(GTK_BOX(right_vbox), app->tokens.bar, FALSE, FALSE, 2);
 
     // SNMP Ticker Label
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sGUI%s] %sCreate SNMP Ticker.%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
+
     // Use the helper so the ticker receives its CSS/theme setup in one place.
     create_snmp_ticker(app);
     gtk_box_pack_start(GTK_BOX(right_vbox), app->gui.snmp_ticker_label, FALSE, FALSE, 2);
@@ -1166,6 +1193,8 @@ void setup_gui(AppContext *app) {
     g_source_set_name_by_id(app->gui.snmp_ticker_timer_id, "aiterm-snmp-ticker");
 
     // 3. AI Text View Container
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sGUI%s] %sCreating AI text view container.%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
     GtkWidget *gem_scroll = gtk_scrolled_window_new(NULL, NULL);
     app->gui.gemini_view = gtk_text_view_new();
     GtkTextBuffer *buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(app->gui.gemini_view));
@@ -1192,7 +1221,10 @@ void setup_gui(AppContext *app) {
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION
     );
 
-    // 3. BOTTOM UTILITY INTERFACES
+    // 4. BOTTOM UTILITY INTERFACES
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sGUI%s] %sCreating text input box.%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
+
     GtkWidget *bottom_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
     gtk_box_pack_start(GTK_BOX(main_vbox), bottom_hbox, FALSE, FALSE, 5);
 

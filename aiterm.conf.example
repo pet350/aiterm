@@ -37,3 +37,6 @@ db_name={database name. Example: aiterm_db}
 
 # Host Analysis (1 enabled, 0 disabled)
 host_analysis_enabled=1
+host_report_periodic=1
+host_report_events=1
+host_report_interval_minutes=60

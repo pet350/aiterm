@@ -16,6 +16,28 @@
 #include <stdlib.h>
 #include <string.h>
 
+static gint64 report_interval(AppContext *app)
+{
+    return (gint64)app->host_report.interval_minutes * 60 * G_USEC_PER_SEC;
+}
+
+void host_report_defaults(AppContext *app)
+{
+    app->host_report.periodic_enabled=TRUE;
+    app->host_report.event_enabled=TRUE;
+    app->host_report.interval_minutes=60;
+}
+
+gboolean host_report_configure(AppContext *app, gboolean periodic, gboolean events, guint minutes)
+{
+    if(minutes<1 || minutes>1440) return FALSE;
+    HostReportContext *r=&app->host_report;
+    if(r->interval_minutes!=minutes || (!r->periodic_enabled && periodic))
+        r->periodic_due=g_get_monotonic_time() + (gint64)minutes*60*G_USEC_PER_SEC;
+    r->periodic_enabled=!!periodic; r->event_enabled=!!events; r->interval_minutes=minutes;
+    return TRUE;
+}
+
 static void append_bounded(GString *out, const gchar *text)
 {
     if (!text || out->len>=REPORT_MAX_BYTES) return;
@@ -36,7 +58,7 @@ static void completed(AppContext *app, char *raw, gpointer data)
     if(ok) {
         r->succeeded++; r->last_success=time(NULL);
         if(job->type==HOST_REPORT_EVENT) { r->acknowledged=job->through; r->retry_due=g_get_monotonic_time()+30*G_USEC_PER_SEC; }
-        if(job->type==HOST_REPORT_PERIODIC) r->periodic_due=g_get_monotonic_time()+REPORT_INTERVAL;
+        if(job->type==HOST_REPORT_PERIODIC) r->periodic_due=g_get_monotonic_time()+report_interval(app);
     } else { r->failed++; r->retry_due=g_get_monotonic_time()+REPORT_RETRY; }
     if(!r->stopping && host_analysis_is_enabled(app)) {
         if(ok) {
@@ -55,6 +77,7 @@ static gboolean tick(gpointer data)
     HostReportContext *r=&app->host_report;
     gint64 now=g_get_monotonic_time();
     if(r->stopping || r->in_flight || !host_analysis_is_enabled(app) || app->sys.is_initializing || now<r->retry_due) return G_SOURCE_CONTINUE;
+    if(!r->manual_pattern && !r->periodic_enabled && !r->event_enabled) return G_SOURCE_CONTINUE;
     if(g_atomic_int_get(&app->sys.ai_busy)) return G_SOURCE_CONTINUE;
     ai_provider_config_lock(app);
     gboolean pending=app->provider_runtime.directives_pending;
@@ -65,8 +88,8 @@ static gboolean tick(gpointer data)
     gchar *events=host_analyzer_report_batch(app,r->acknowledged,&through,hosts);
     HostReportType type;
     if(r->manual_pattern) type=HOST_REPORT_MANUAL;
-    else if(now>=r->periodic_due) type=HOST_REPORT_PERIODIC;
-    else if(through>r->acknowledged) type=HOST_REPORT_EVENT;
+    else if(r->periodic_enabled && now>=r->periodic_due) type=HOST_REPORT_PERIODIC;
+    else if(r->event_enabled && through>r->acknowledged) type=HOST_REPORT_EVENT;
     else { g_free(events); g_ptr_array_free(hosts,TRUE); g_atomic_int_set(&app->sys.is_processing,0); return G_SOURCE_CONTINUE; }
     GString *context=g_string_new(NULL);
     if(type==HOST_REPORT_EVENT) {
@@ -106,7 +129,7 @@ static gboolean tick(gpointer data)
 void host_report_init(AppContext *app)
 {
     HostReportContext *r=&app->host_report;
-    r->periodic_due=g_get_monotonic_time()+REPORT_INTERVAL;
+    r->periodic_due=g_get_monotonic_time()+report_interval(app);
     r->timer=g_timeout_add_seconds(5,tick,app);
 }
 void host_report_shutdown(AppContext *app)
@@ -134,5 +157,5 @@ gchar *host_report_status(AppContext *app)
         total=app->host_analysis.analyzer_total_events;
         pthread_mutex_unlock(&app->host_analysis.mutex);
     }
-    return g_strdup_printf("Host reporting: %s\nIn flight: %s\nManual pending: %s\nSubmitted: %" G_GUINT64_FORMAT "\nSucceeded: %" G_GUINT64_FORMAT "\nFailed: %" G_GUINT64_FORMAT "\nPending event sequences: %" G_GUINT64_FORMAT "\nLast success (epoch): %lld\nPeriodic interval: 3600 seconds\n",!r->timer?"stopped":host_analysis_is_enabled(app)?"enabled":"suspended",r->in_flight?"yes":"no",r->manual_pattern?r->manual_pattern:"none",r->submitted,r->succeeded,r->failed,total>=r->acknowledged?total-r->acknowledged:0,(long long)r->last_success);
+    return g_strdup_printf("Host reporting: %s\nIn flight: %s\nManual pending: %s\nSubmitted: %" G_GUINT64_FORMAT "\nSucceeded: %" G_GUINT64_FORMAT "\nFailed: %" G_GUINT64_FORMAT "\nPending event sequences: %" G_GUINT64_FORMAT "\nLast success (epoch): %lld\nPeriodic reports: %s\nEvent reports: %s\nPeriodic interval: %u minutes\n",!r->timer?"stopped":host_analysis_is_enabled(app)?"enabled":"suspended",r->in_flight?"yes":"no",r->manual_pattern?r->manual_pattern:"none",r->submitted,r->succeeded,r->failed,total>=r->acknowledged?total-r->acknowledged:0,(long long)r->last_success,r->periodic_enabled?"on":"off",r->event_enabled?"on":"off",r->interval_minutes);
 }

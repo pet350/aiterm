@@ -16,6 +16,8 @@
 #include "host_linux_remote.h"
 #include "host_ssh.h"
 #include "host_db.h"
+#include "host_report.h"
+#include "config.h"
 #include "utils.h"
 
 enum { HOST_COL_NAME, HOST_COL_SOURCES, HOST_COL_STATE, HOST_COL_INDEX, HOST_COL_COUNT };
@@ -359,6 +361,49 @@ static void on_db_cleanup(GtkButton *button, gpointer data)
     host_manager_message(m, "History cleanup queued on the Host DB worker.");
 }
 
+static void on_report_status(GtkButton *button, gpointer data)
+{
+    (void)button; HostManager *m=data;
+    gchar *s=host_report_status(m->app); host_manager_message(m,s); g_free(s);
+}
+static void on_report_analyze(GtkButton *button, gpointer data)
+{
+    HostManager *m=data;
+    gboolean selected=GPOINTER_TO_INT(g_object_get_data(G_OBJECT(button),"selected-only"));
+    gchar *name=selected?host_manager_selected_name(m):NULL;
+    if(selected && !name) { host_manager_message(m,"Select a host first."); return; }
+    gboolean ok=host_report_request(m->app,name);
+    g_free(name);
+    host_manager_message(m,ok?"Analysis queued. Results appear in the AI pane.":"Analysis unavailable or already queued.");
+}
+static void on_report_settings(GtkButton *button, gpointer data)
+{
+    (void)button; HostManager *m=data; AppContext *app=m->app;
+    HostReportContext *r=&app->host_report;
+    GtkWidget *d=gtk_dialog_new_with_buttons("AI Reporting Settings",GTK_WINDOW(m->window),GTK_DIALOG_MODAL|GTK_DIALOG_DESTROY_WITH_PARENT,"Cancel",GTK_RESPONSE_CANCEL,"Apply",GTK_RESPONSE_APPLY,"Apply and Save",GTK_RESPONSE_OK,NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(d),"session-dialog");
+    GtkWidget *box=gtk_dialog_get_content_area(GTK_DIALOG(d));
+    gtk_container_set_border_width(GTK_CONTAINER(box),12);
+    GtkWidget *p=gtk_check_button_new_with_label("Enable periodic AI reports");
+    GtkWidget *e=gtk_check_button_new_with_label("Enable significant-event AI reports");
+    GtkWidget *n=gtk_spin_button_new_with_range(1,1440,1);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(p),r->periodic_enabled);
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(e),r->event_enabled);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(n),r->interval_minutes);
+    gtk_box_pack_start(GTK_BOX(box),p,FALSE,FALSE,4);
+    gtk_box_pack_start(GTK_BOX(box),e,FALSE,FALSE,4);
+    gtk_box_pack_start(GTK_BOX(box),gtk_label_new("Periodic interval (minutes)"),FALSE,FALSE,4);
+    gtk_box_pack_start(GTK_BOX(box),n,FALSE,FALSE,4);
+    gtk_box_pack_start(GTK_BOX(box),gtk_label_new("Automatic reports send telemetry to the selected AI provider.\nManual reports remain available when automatic reporting is off."),FALSE,FALSE,4);
+    gtk_widget_show_all(d);
+    gint response=gtk_dialog_run(GTK_DIALOG(d));
+    if(response==GTK_RESPONSE_APPLY || response==GTK_RESPONSE_OK) {
+        host_report_configure(app,gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(p)),gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(e)),gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(n)));
+        if(response==GTK_RESPONSE_OK) save_config(app);
+    }
+    gtk_widget_destroy(d);
+}
+
 static void on_destroy(GtkWidget *widget, gpointer data)
 {
     (void)widget;
@@ -478,6 +523,18 @@ void host_analysis_manager_show(AppContext *app)
     GtkWidget *close = gtk_button_new_with_label("Close");
     gtk_grid_attach(GTK_GRID(actions), close, 5, 1, 1, 1);
     g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_widget_destroy), m->window);
+    GtkWidget *reports=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,6);
+    gtk_box_pack_start(GTK_BOX(root),reports,FALSE,FALSE,0);
+    const struct { const char *label; GCallback cb; } report_actions[]={
+        {"Report Settings",G_CALLBACK(on_report_settings)}, {"Report Status",G_CALLBACK(on_report_status)},
+        {"Analyze Selected",G_CALLBACK(on_report_analyze)}, {"Analyze All",G_CALLBACK(on_report_analyze)}
+    };
+    for(guint i=0;i<G_N_ELEMENTS(report_actions);i++) {
+        GtkWidget *b=gtk_button_new_with_label(report_actions[i].label);
+        if(i==2) g_object_set_data(G_OBJECT(b),"selected-only",GINT_TO_POINTER(1));
+        g_signal_connect(b,"clicked",report_actions[i].cb,m);
+        gtk_box_pack_start(GTK_BOX(reports),b,TRUE,TRUE,0);
+    }
     gtk_widget_show_all(m->window);
     host_manager_reload(m);
 }

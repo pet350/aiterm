@@ -103,6 +103,7 @@ int main(int argc, char *argv[]) {
         app->ansi.lt_purple, app->ansi.normal, app->ansi.yellow, app->ansi.normal,
         app->ansi.lt_purple, app->ansi.normal);
     host_analysis_set_enabled(app, TRUE);
+    host_report_defaults(app);
     load_config(app);
     DEBUG_PRINT("[%s DEBUG %s]: [%sMAIN%s] %sDone! load_config sequence is now complete.%s\n",
         app->ansi.lt_purple, app->ansi.normal, app->ansi.yellow, app->ansi.normal,
