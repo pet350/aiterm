@@ -1329,28 +1329,94 @@ size_t WriteMemoryCallback(void *contents, size_t size, size_t nmemb, void *user
 }
 
 char* strip_ansi(const char *input) {
-    if (!input) return NULL;
+    if (!input)
+        return NULL;
+
+    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
+    char *cy      = g_strdup(global_app->ansi.cyan);
+    char *yl      = g_strdup(global_app->ansi.yellow);
+    char *gr      = g_strdup(global_app->ansi.green);
+    char *red     = g_strdup(global_app->ansi.red);
+    char *nml     = g_strdup(global_app->ansi.normal);
+
     size_t len = strlen(input);
     char *output = malloc(len + 1);
-    size_t j = 0;
-    int in_escape = 0;
 
-    for (size_t i = 0; i < len; i++) {
-        if (input[i] == '\033') { // ESC
-            in_escape = 1;
-            continue;
-        }
-        if (in_escape) {
-            // ANSI CSI sequences start with '[' and end with a char in range 0x40-0x7E
-            // We ignore everything between ESC and the final character of the sequence
-            if (input[i] >= 0x40 && input[i] <= 0x7E) {
-                in_escape = 0;
+    if (!output)
+        return NULL;
+
+    const unsigned char *p = (const unsigned char *)input;
+    size_t j = 0;
+
+    while (*p) {
+        if (*p == '\033') {
+            p++;
+
+            if (*p == '[') {
+                /* CSI: colors, cursor movement, etc. */
+                p++;
+
+                while (*p >= 0x30 && *p <= 0x3F)
+                    p++;
+
+                while (*p >= 0x20 && *p <= 0x2F)
+                    p++;
+
+                if (*p >= 0x40 && *p <= 0x7E)
+                    p++;
+
+            } else if (*p == ']' || *p == 'P' ||
+                       *p == 'X' || *p == '^' ||
+                       *p == '_') {
+                /* OSC, DCS, SOS, PM and APC sequences */
+                int is_osc = (*p == ']');
+                p++;
+
+                while (*p) {
+                    /* OSC may terminate with BEL */
+                    if (is_osc && *p == '\007') {
+                        p++;
+                        break;
+                    }
+
+                    /* String terminator: ESC followed by \ */
+                    if (*p == '\033' && p[1] == '\\') {
+                        p += 2;
+                        break;
+                    }
+
+                    p++;
+                }
+
+            } else {
+                /* Other ESC sequences */
+                while (*p >= 0x20 && *p <= 0x2F)
+                    p++;
+
+                if (*p >= 0x30 && *p <= 0x7E)
+                    p++;
             }
+
             continue;
         }
-        output[j++] = input[i];
+
+        output[j++] = (char)*p++;
     }
+
     output[j] = '\0';
+    size_t out_len = strlen(output);
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sStrip ANSI%s] %sInput Length [%s%ld%s] Output Length [%s%ld%s]%s\n",
+	lt_pl, nml, cy, nml, gr,
+	red, len, gr,
+	red, out_len, gr, nml);
+
+    g_free(lt_pl);
+    g_free(cy);
+    g_free(yl);
+    g_free(gr);
+    g_free(red);
+    g_free(nml);
+
     return output;
 }
 
