@@ -16,6 +16,8 @@ HostDetails *host_analysis_find_or_create_locked(HostAnalysisContext *ctx, const
 int  host_analysis_init(AppContext *app);
 void host_analysis_shutdown(AppContext *app);
 void host_analysis_start(AppContext *app);
+void host_analysis_set_enabled(AppContext *app, gboolean enabled);
+gboolean host_analysis_is_enabled(AppContext *app);
 void host_analysis_stop(AppContext *app);
 void host_analysis_analyze_all(AppContext *app); /* compatibility */
 void host_analysis_refresh_all(AppContext *app);

@@ -158,6 +158,11 @@ typedef struct {
     pthread_cond_t condition;
     pthread_t collector_thread;
     pthread_t analyzer_thread;
+    gboolean analyzer_started, analyzer_running, analyzer_requested;
+    GHashTable *analyzer_baselines;
+    GQueue *analyzer_events;
+    guint64 analyzer_runs, analyzer_total_events;
+    time_t analyzer_last_run;
     gboolean initialized;
     gboolean running;
     gboolean collector_started;
@@ -435,6 +440,7 @@ typedef struct {
     GtkWidget *toggle_autoretry;
     GtkWidget *toggle_snmp_payload;
     GtkWidget *toggle_snmp_ticker;
+    GtkWidget *toggle_host_analysis;
 } UIComponents;
 
 // Structure containing all GtkWidgets of Manager Windows
@@ -529,6 +535,7 @@ typedef struct {
     gboolean session_write_global;        // Added 0.9.7-alpha
     gboolean session_read_global;         // Added 0.9.7-alpha
     gboolean load_from_session; 	  // Added 0.9.7-alpha
+    gboolean host_analysis_enabled;
     gboolean snmp_ticker_enabled;	  // Added 0.9.8-tau-5
     gboolean is_network_available;	  // Added 0.9.9-beta
     gboolean offline_override;		  // Added 0.9.9-beta
@@ -645,6 +652,16 @@ typedef struct {
     guint64  generation;          // Changes whenever active provider configuration changes
 } ProviderRuntime;
 
+/* Main-context-owned reporting scheduler; no GTK calls from analyzer workers. */
+typedef struct {
+    guint timer;
+    gboolean stopping, in_flight;
+    gchar *manual_pattern;
+    guint64 acknowledged, submitted, succeeded, failed;
+    gint64 periodic_due, retry_due;
+    time_t last_success;
+} HostReportContext;
+
 typedef struct AppContext {
     ANSI_Color		ansi;				// colorize the debug messages
     ChunkContext	chunk;				// autochunk for splitting large payloads
@@ -656,6 +673,7 @@ typedef struct AppContext {
     GeminiCacheState	gemini_cache;			// Smart Cache state and token tracking
     SysWidgets		gui;				// Core system GUI widgets and theme providers
     HostDBContext hostdb;                     // Dedicated Host Analysis MariaDB worker
+    HostReportContext host_report;
     HostAnalysisContext host_analysis;			// Subsystem for storing multiple host statistics
     RateLimiter		limiter;			// API rate-limiting structures
     LocalCommand	local;				// Shell command history cache

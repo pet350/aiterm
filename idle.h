@@ -40,6 +40,7 @@ typedef struct {
     gboolean saved_session_write_global;
     gboolean saved_snmp_payload;
     gboolean saved_snmp_ticker;
+    gboolean saved_host_analysis;
     gboolean saved_ai_retry;
     gboolean saved_session_config;
 } IdleState;

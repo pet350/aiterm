@@ -91,6 +91,7 @@ void display_status(AppContext *app) {
     const char *snmp_enable_gemini_feed_val = app->SnmpContext.enable_gemini_feed ? "ON" : "OFF";
     g_string_append_printf(status_report, "SNMP Gemini Feed Enabled:\t%s\n", snmp_enable_gemini_feed_val);
 
+    g_string_append_printf(status_report, "Host Analysis Enabled:\t%s\n", g_atomic_int_get(&app->sys.host_analysis_enabled) ? "ON" : "OFF");
     const char *snmp_ticker_enabled_val = app->sys.snmp_ticker_enabled ? "ON" : "OFF";
     g_string_append_printf(status_report, "SNMP Ticker Enabled:\t%s\n", snmp_ticker_enabled_val);
 
@@ -190,6 +191,11 @@ void display_status(AppContext *app) {
     // SNMP Feed Row
     append_ai_text(app, "SNMP Feed Enabled:\t", "body_tag");
     append_ai_text(app, snmp_enable_gemini_feed_val, app->SnmpContext.enable_gemini_feed ? "ai_tag" : "cmd_tag");
+    append_ai_text(app, "\n", "body_tag");
+
+    append_ai_text(app, "Host Analysis Enabled:\t", "body_tag");
+    gboolean hosts_enabled = g_atomic_int_get(&app->sys.host_analysis_enabled);
+    append_ai_text(app, hosts_enabled ? "ON" : "OFF", hosts_enabled ? "ai_tag" : "cmd_tag");
     append_ai_text(app, "\n", "body_tag");
 
     // SNMP Ticker Enabled Row

@@ -31,6 +31,7 @@ typedef enum {
     TOGGLE_RATELIMIT,
     TOGGLE_TEE,
     TOGGLE_SESSION_CONFIG,
+    TOGGLE_HOST_ANALYSIS,
     TOGGLE_XML
 } ToggleType;
 

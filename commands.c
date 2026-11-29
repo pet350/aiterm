@@ -1,3 +1,4 @@
+#include "host_analyzer.h"
 // Part of aiterm project
 // commands.c
 // Local command handler / Registry / Wrappers
@@ -38,6 +39,7 @@
 #include "terminal.h"
 #include "provider_keys.h"
 #include "host_analysis.h"
+#include "host_report.h"
 #include "host_ssh.h"
 #include "host_linux_remote.h"
 #include "host_db.h"
@@ -350,6 +352,22 @@ void cmd_hosts_status(AppContext *app, const char *args)
     g_free(report);
 }
 
+static void cmd_hosts_toggle(AppContext *app, const char *args)
+{
+    gchar *arg = g_strdup(args ? args : "");
+    g_strstrip(arg);
+    gboolean enabled = app->idle.suspended ? app->idle.saved_host_analysis : host_analysis_is_enabled(app);
+    if (!g_ascii_strcasecmp(arg, "on")) enabled = TRUE;
+    else if (!g_ascii_strcasecmp(arg, "off")) enabled = FALSE;
+    else if (!g_ascii_strcasecmp(arg, "toggle")) enabled = !enabled;
+    else { write_to_ai_pane(app, "Hosts: ", "Usage: /hosts on|off|toggle|status\n", "system_tag", "body_tag"); g_free(arg); return; }
+    if (app->idle.suspended) app->idle.saved_host_analysis = enabled;
+    else host_analysis_set_enabled(app, enabled);
+    sync_toggle_ui_elements(app);
+    write_to_ai_pane(app, "Hosts: ", enabled ? "Host Analysis enabled (when active).\n" : "Host Analysis disabled.\n", "system_tag", "body_tag");
+    g_free(arg);
+}
+
 void cmd_hosts_refresh(AppContext *app, const char *args)
 {
     if (!app) return;
@@ -360,6 +378,10 @@ void cmd_hosts_refresh(AppContext *app, const char *args)
     }
     if (!app->host_analysis.initialized) {
         write_to_ai_pane(app, "Hosts: ", "Host Analysis is not initialized.\n", "system_tag", "body_tag");
+        return;
+    }
+    if (!host_analysis_is_enabled(app)) {
+        write_to_ai_pane(app, "Hosts: ", "Host Analysis is disabled.\n", "system_tag", "body_tag");
         return;
     }
     /* Reuse the existing collection/import path; never request SNMP polling. */
@@ -499,6 +521,41 @@ static void cmd_hosts_history(AppContext *app, const char *args)
     g_strfreev(words);
 }
 
+static void cmd_hosts_analyzer(AppContext *app, const char *args)
+{
+    gchar *a=g_strdup(args?args:""); g_strstrip(a); gchar *r;
+    if (!*a || !strcmp(a,"status")) r=host_analyzer_status(app);
+    else if (!strcmp(a,"start")) r=g_strdup(host_analyzer_start(app)?"Analyzer started.\n":"Analyzer start failed.\n");
+    else if (!strcmp(a,"stop")) { host_analyzer_stop(app); r=g_strdup("Analyzer stopped.\n"); }
+    else if (!strcmp(a,"run")) r=g_strdup(host_analyzer_run(app)?"Analysis queued.\n":"Analyzer is stopped or Host Analysis is disabled.\n");
+    else r=g_strdup("Usage: /hosts analyzer status|start|stop|run\n");
+    write_to_ai_pane(app,"Hosts: ",r,"system_tag","body_tag"); g_free(r); g_free(a);
+}
+static void cmd_hosts_events(AppContext *app, const char *args)
+{
+    gchar *a=g_strdup(args?args:""); g_strstrip(a); gchar *r;
+    if (!strcmp(a,"clear")) { host_analyzer_clear(app); r=g_strdup("In-memory events cleared; database history retained.\n"); }
+    else r=host_analyzer_events(app,a);
+    write_to_ai_pane(app,"Hosts: ",r,"system_tag","body_tag"); g_free(r); g_free(a);
+}
+
+static void cmd_hosts_analyze(AppContext *app,const char *args)
+{
+    gchar *pattern=g_strdup(args?args:""); g_strstrip(pattern);
+    gboolean ok=host_report_request(app,pattern);
+    write_to_ai_pane(app,"Host Report: ",ok?"Analysis queued.":"Reporting disabled, unavailable, or a manual request is already queued.","system_tag","body_tag");
+    g_free(pattern);
+}
+static void cmd_hosts_report(AppContext *app,const char *args)
+{
+    gchar *arg=g_strdup(args?args:""); g_strstrip(arg);
+    if(!*arg || !g_ascii_strcasecmp(arg,"status")) {
+        gchar *status=host_report_status(app); write_to_ai_pane(app,"Host Report: ",status,"system_tag","body_tag"); g_free(status);
+    } else if(!g_ascii_strcasecmp(arg,"now")) cmd_hosts_analyze(app,"");
+    else write_to_ai_pane(app,"Host Report: ","Usage: /hosts report status|now","system_tag","body_tag");
+    g_free(arg);
+}
+
 static CommandRegistry registry[] = {
     {"auto all", "Toggle (on/off/status): Tee, AutoReply, & AutoExecute", cmd_toggle_auto_all},
     {"autoreply", "Toggle real-time prompt analysis (on/off/status)", cmd_toggle_autoreply},
@@ -521,6 +578,10 @@ static CommandRegistry registry[] = {
     {"features", "Display new aiterm features", handle_features_wrapper},
     {"help", "Display this dynamic help menu", handle_help_wrapper},
     {"history", "Display mysql history", handle_history_wrapper},
+    {"hosts report", "AI reporting status or immediate report", cmd_hosts_report},
+    {"hosts analyzer", "Local analyzer status/start/stop/run", cmd_hosts_analyzer},
+    {"hosts analyze", "Queue read-only AI host analysis [hostname/glob]", cmd_hosts_analyze},
+    {"hosts events", "List or clear local analyzer events [hostname/glob]", cmd_hosts_events},
     {"hosts db", "Host Analysis database status and retention cleanup", cmd_hosts_db},
     {"hosts history", "Query stored Host Analysis SSH history", cmd_hosts_history},
     {"hosts ssh schedule", "Manage explicitly opted-in SSH collection hosts (add/remove/list)", cmd_hosts_ssh_schedule},
@@ -529,6 +590,7 @@ static CommandRegistry registry[] = {
     {"hosts refresh", "Refresh local Host Analysis and reimport existing SNMP samples", cmd_hosts_refresh},
     {"hosts dump", "Display Host Analysis data [source:TYPE] [hostname/glob]", cmd_hosts_dump},
     {"hosts status", "Display Host Analysis and SNMP collection status", cmd_hosts_status},
+    {"hosts", "Host Analysis on/off/toggle", cmd_hosts_toggle},
     {"hw", "Display various hardware info", handle_hw_wrapper},
     {"idle", "Toggle automatic idle suspension (on/off/status)", cmd_toggle_idle},
     {"invalidate cache", "Force a reload of smart cache", cmd_invalidate_cache},
@@ -971,6 +1033,7 @@ void handle_list_models_wrapper(AppContext *app, const char *args) {
 }
 
 void handle_reset_state_wrapper(AppContext *app, const char *args) {
+    if(app->host_report.in_flight) { write_to_ai_pane(app,"Host Report: ","Wait for the active host report before resetting AI state.","system_tag","body_tag"); return; }
     char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
     char *cy      = g_strdup(global_app->ansi.cyan);
     char *yl      = g_strdup(global_app->ansi.yellow);
@@ -1020,6 +1083,7 @@ void handle_load_config_wrapper(AppContext *app, const char *args) {
     gemini_cache_invalidate(app);
     ai_provider_invalidate_directives(app);
     ai_provider_config_unlock(app);
+    sync_toggle_ui_elements(app);
 }
 
 void handle_save_config_wrapper(AppContext *app, const char *args) {

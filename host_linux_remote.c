@@ -1,3 +1,4 @@
+
 // part of the aiterm project
 // host_linux_remote.c
 // Delta-4: manually triggered remote Linux telemetry via Delta-3 OpenSSH transport. 
@@ -133,15 +134,28 @@ static void finished(AppContext *app, const HostSSHResult *result, gpointer data
             result->elapsed_ms,
             ok ? "" : (result->error_message ? result->error_message :
                 (result->success ? "Incomplete remote Linux response" : "SSH command failed")));
+
+    // Added 0.9.14-zeta-4c
+    char *success_val = g_malloc(64);
+    char *failure_val = g_malloc(64);
+    snprintf(success_val, 64, "%sSuccess%s", gr, yl);
+    snprintf(failure_val, 64, "%sFailure%s", red, yl); 
+    const char *ok_val = ok ? success_val : failure_val;
+    // Now ok_val will either be green 'Success' or a red 'Failure' 
+
     gchar *message = g_strdup_printf("SSH Linux collection %s: %s%s%s\n",
-        ok ? "SUCCESS" : "FAILED", job->hostname,
+        ok_val, job->hostname,
         ok ? "" : " : ", ok ? "" : (result->error_message ? result->error_message : "Incomplete response or SSH failure"));
-    if (!job->quiet) write_to_ai_pane(app, "Hosts: ", message, "system_tag", "body_tag");
+    if (!job->quiet) write_to_ai_pane(app, "Hosts: ",  strip_ansi(message), "system_tag", "body_tag");
     else {
-        DEBUG_PRINT("[ %sDEBUG%s ]: [%sSSH%s] %sHost Analysis scheduled SSH: %s%s%s\n", 
+        DEBUG_PRINT("[ %sDEBUG%s ]: [%sSSH%s] %sHost Analysis scheduled SSH: %s%s%s", 
 		lt_pl, nml, cy, nml, gr,
-		red, message, nml);
+		yl, message, nml);
     }
+
+    g_free(success_val);
+    g_free(failure_val);
+
     g_free(message);
     g_free(job->hostname);
     g_free(job);
@@ -161,6 +175,10 @@ static gboolean collect_impl(AppContext *app, const char *hostname, gboolean qui
         strlen(hostname) >= sizeof(((HostDetails *)0)->hostname) ||
         hostname[0] == '-' || strpbrk(hostname, "\\/;|&$`'\"<>!(){}[] \t\n")) {
         g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT, "Invalid SSH host or Host Analysis not initialized");
+        return FALSE;
+    }
+    if (!host_analysis_is_enabled(app)) {
+        g_set_error_literal(error, G_IO_ERROR, G_IO_ERROR_FAILED, "Host Analysis is disabled");
         return FALSE;
     }
     HostAnalysisContext *ctx = &app->host_analysis;

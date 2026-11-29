@@ -29,6 +29,7 @@
 #include "policy_manager_gui.h"
 #include "session_manager_gui.h"
 #include "host_analysis_gui.h"
+#include "host_analysis.h"
 #include "provider_manager_gui.h"
 #include "print.h"
 #include "export.h"
@@ -495,6 +496,12 @@ void sync_toggle_ui_elements(AppContext *app) {
         g_signal_handlers_unblock_by_func(app->ui.toggle_snmp_payload, G_CALLBACK(on_menu_toggle_item_toggled), app);
     }
 
+    if (app->ui.toggle_host_analysis) {
+        g_signal_handlers_block_by_func(app->ui.toggle_host_analysis, G_CALLBACK(on_menu_toggle_item_toggled), NULL);
+        gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(app->ui.toggle_host_analysis), host_analysis_is_enabled(app));
+        g_signal_handlers_unblock_by_func(app->ui.toggle_host_analysis, G_CALLBACK(on_menu_toggle_item_toggled), NULL);
+    }
+
     if (app->ui.toggle_snmp_ticker) {
         g_signal_handlers_block_by_func(app->ui.toggle_snmp_ticker, G_CALLBACK(on_menu_toggle_item_toggled), app);
         gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(app->ui.toggle_snmp_ticker), app->sys.snmp_ticker_enabled);
@@ -848,6 +855,11 @@ GtkWidget* create_menu_bar(AppContext *app) {
 
     item = gtk_check_menu_item_new_with_label("Toggle send SNMP Payload to AI");
     setup_menu_toggle(item, app, TOGGLE_SNMP_PAYLOAD, app->SnmpContext.enable_gemini_feed);
+    gtk_menu_shell_append(GTK_MENU_SHELL(toggle_menu), item);
+    gtk_widget_show(item);
+
+    item = gtk_check_menu_item_new_with_label("Toggle Host Analysis");
+    setup_menu_toggle(item, app, TOGGLE_HOST_ANALYSIS, host_analysis_is_enabled(app));
     gtk_menu_shell_append(GTK_MENU_SHELL(toggle_menu), item);
     gtk_widget_show(item);
 

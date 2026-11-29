@@ -40,6 +40,7 @@ gboolean ai_provider_send_with_context_async(AppContext *app, const char *prompt
                                               const char *terminal_context,
                                               AIProviderAsyncCallback callback,
                                               gpointer user_data);
+gboolean ai_provider_send_report_async(AppContext *app, const char *prompt, const char *context, AIProviderAsyncCallback callback, gpointer data);
 gboolean ai_provider_send_directives_async(AppContext *app,
                                             AIProviderAsyncCallback callback,
                                             gpointer user_data);

@@ -55,6 +55,13 @@ static void save_observation(AppContext *app, const char *hostname,
     json_object_put(obj);
 }
 
+void host_db_save_event(AppContext *app, const char *hostname, const char *metric, time_t at, const char *message)
+{
+    struct json_object *o = json_object_new_object();
+    json_object_object_add(o, "message", json_object_new_string(message));
+    save_observation(app, hostname, "analyzer", metric, at, TRUE, o);
+}
+
 void host_db_save_local(AppContext *app, const HostDetails *h)
 {
     struct json_object *o = json_object_new_object();
