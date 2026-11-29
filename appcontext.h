@@ -655,6 +655,8 @@ typedef struct {
 /* Main-context-owned reporting scheduler; no GTK calls from analyzer workers. */
 typedef struct {
     guint timer;
+    gboolean periodic_enabled, event_enabled;
+    guint interval_minutes;
     gboolean stopping, in_flight;
     gchar *manual_pattern;
     guint64 acknowledged, submitted, succeeded, failed;

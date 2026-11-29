@@ -1,0 +1,2 @@
+# 0.9.15-alpha-1a
+Historical load foundation: structured timestamped series, min/max/sample mean, sample count, span and latest age. Local and SSH series remain separate. /hosts trends [hostname/glob] uses the existing DB worker and a 24-hour window, capped at 20000 rows globally. No schema or AI changes. Resource percentages, SNMP rates and charts are deferred. Case-sensitive glob. Duplicate timestamps within a series are skipped. Mean is sample-weighted, not time-weighted.

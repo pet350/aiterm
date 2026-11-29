@@ -13,6 +13,8 @@
 
 #include <string.h>
 #include "host_db.h"
+#include "host_trends.h"
+#include <math.h>
 #include "host_analysis.h"
 #include "utils.h"
 #include "gui.h"
@@ -192,6 +194,110 @@ static gboolean report_on_main(gpointer data)
     g_free(r->report);
     g_free(r);
     return G_SOURCE_REMOVE;
+}
+
+/* Historical load foundation: separate local and SSH series, no failed samples. */
+static void trends_reply(AppContext *app,const HostDBJob *job,gchar *message)
+{
+    HostDBReport *r=g_new0(HostDBReport,1);
+    r->app=app; r->report=message; r->callback=job->report_callback;
+    r->user_data=job->callback_data;
+    g_main_context_invoke(NULL,report_on_main,r);
+}
+
+static gboolean trend_number(const char *str, double *v)
+{
+    if (!str) return FALSE;
+    char *end=NULL; *v=g_ascii_strtod(str,&end);
+    return end!=str && !*end && isfinite(*v) && *v>=0;
+}
+
+static void trend_sample(GHashTable *series, MYSQL_ROW row, const char *metric, double value)
+{
+    gchar *key=g_strdup_printf("%s/%s/%s",row[0],row[1],metric);
+    HostTrendSeries *t=g_hash_table_lookup(series,key);
+    if (!t) { t=host_trend_series_new(row[0],row[1],metric); g_hash_table_insert(series,key,t); }
+    else g_free(key);
+    host_trend_add(t,g_ascii_strtoll(row[2],NULL,10),value);
+}
+
+static gboolean trends_query(AppContext *app, MYSQL *conn,const HostDBJob *job)
+{
+    /* Translate GLib glob to SQL LIKE, escaping SQL wildcard characters. */
+    GString *like=g_string_new(NULL);
+    for (const char *p=job->host.hostname; *p; p++) {
+        if (*p=='*') g_string_append_c(like,'%');
+        else if (*p=='?') g_string_append_c(like,'_');
+        else { if (*p=='!' || *p=='%' || *p=='_') g_string_append_c(like,'!'); g_string_append_c(like,*p); }
+    }
+    gchar *filter=esc(conn,like->str); g_string_free(like,TRUE);
+    gchar *sql=g_strdup_printf(
+        "SELECT * FROM (SELECT hostname,collector,collected_at,CAST(load_avg AS CHAR) AS load_value,"
+        "mem_total,mem_total-mem_available AS mem_used,swap_total,swap_total-swap_free AS swap_used,disk_total,disk_used "
+        "FROM host_analysis_history WHERE collector='ssh' AND success=1 "
+        "AND collected_at BETWEEN UNIX_TIMESTAMP()-%u AND UNIX_TIMESTAMP() AND BINARY hostname LIKE '%s' ESCAPE '!' UNION ALL "
+        "SELECT hostname,collector,collected_at,JSON_UNQUOTE(JSON_EXTRACT(payload,'$.load_avg')),"
+        "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.memory_total')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.memory_used')),"
+        "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.swap_total')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.swap_used')),"
+        "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.disk_total')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.disk_used')) "
+        "FROM host_analysis_observation_history WHERE collector='local' AND metric='linux' AND success=1 "
+        "AND collected_at BETWEEN UNIX_TIMESTAMP()-%u AND UNIX_TIMESTAMP() AND JSON_VALID(payload) "
+        "AND BINARY hostname LIKE '%s' ESCAPE '!') AS samples ORDER BY collected_at DESC,hostname,collector LIMIT 200001",
+        job->hours*3600,filter,job->hours*3600,filter);
+    g_free(filter);
+    gboolean ok=query(conn,sql); g_free(sql);
+    MYSQL_RES *res=ok?mysql_store_result(conn):NULL;
+    if (!res) return FALSE;
+    GHashTable *series=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,host_trend_series_free);
+    my_ulonglong count=mysql_num_rows(res);
+    const char *metrics[]={"memory_pct","swap_pct","disk_pct"};
+    for (my_ulonglong i=MIN(count,200000);i>0;i--) {
+        mysql_data_seek(res,i-1); MYSQL_ROW row=mysql_fetch_row(res);
+        if (!row || !row[0] || !row[1] || !row[2]) continue;
+        double v,total,used;
+        if (trend_number(row[3],&v)) trend_sample(series,row,"load_avg",v);
+        for (guint j=0;j<3;j++) {
+            if (trend_number(row[4+j*2],&total) && trend_number(row[5+j*2],&used) && total>0 && used<=total)
+                trend_sample(series,row,metrics[j],100.0*(used/total));
+        }
+    }
+    mysql_free_result(res);
+    GString *out=g_string_new(NULL);
+    g_string_append_printf(out,"Historical resource trends (last %u hours; successful samples only)\n",job->hours);
+    if (count>200000) g_string_append(out,"Row cap reached; results are incomplete. Narrow host pattern or window.\n");
+    GList *keys=g_hash_table_get_keys(series); keys=g_list_sort(keys,(GCompareFunc)g_strcmp0);
+    for (GList *l=keys;l;l=l->next) {
+        HostTrendSeries *t=g_hash_table_lookup(series,l->data); HostTrendStats st;
+        gboolean load=!strcmp(t->metric,"load_avg"), disk=!strcmp(t->metric,"disk_pct");
+        double threshold=load?2.0:!strcmp(t->metric,"swap_pct")?50.0:90.0;
+        gint64 gap_limit=900; /* conservative continuity bound, not a sampling guarantee */
+        if (!host_trend_pressure(t,threshold,gap_limit,&st)) continue;
+        gint64 age=MAX((gint64)0,g_get_real_time()/G_USEC_PER_SEC-st.last);
+        g_string_append_printf(out,"%s [%s] %s: n=%u min=%.2f max=%.2f mean=%.2f latest=%.2f\n"
+            "  span=%" G_GINT64_FORMAT "s max gap=%" G_GINT64_FORMAT "s latest age=%" G_GINT64_FORMAT "s%s\n"
+            "  samples >= %.1f: %u; longest observed run=%" G_GINT64_FORMAT "s\n",
+            t->host,t->collector,t->metric,st.count,st.minimum,st.maximum,st.average,st.latest,
+            st.last-st.first,st.max_gap,age,age>gap_limit?" (older than 15m)":"",threshold,st.pressure_samples,st.longest_pressure);
+        if (disk && st.count>=3 && st.last-st.first>=86400 && st.slope_per_day>0.01) {
+            g_string_append_printf(out,"  linear trend: +%.3f percentage points/day",st.slope_per_day);
+            if (st.latest<90) g_string_append_printf(out,"; estimated 90%% in %.1f days",(90-st.latest)/st.slope_per_day);
+            if (st.latest<100) g_string_append_printf(out,"; estimated 100%% in %.1f days",(100-st.latest)/st.slope_per_day);
+            g_string_append(out," (rough extrapolation)\n");
+        }
+    }
+    if (!keys) g_string_append(out,"No matching valid resource samples in returned history.\n");
+    g_string_append(out,"Pressure uses fixed illustrative thresholds; load is not CPU-normalized. Runs break at gaps over 15 minutes. Zero-capacity metrics omitted.\n");
+    g_list_free(keys); g_hash_table_destroy(series);
+    trends_reply(app,job,g_string_free(out,FALSE)); return TRUE;
+}
+
+void host_db_query_trends(AppContext *app,const char *pattern,guint hours,HostDBReportCallback callback,gpointer data)
+{
+    HostDBJob *job=g_new0(HostDBJob,1);job->type=DB_TRENDS_QUERY;
+    g_strlcpy(job->host.hostname,pattern,sizeof(job->host.hostname));job->hours=CLAMP(hours,1,720);
+    job->report_callback=callback;job->callback_data=data;
+    if(!app->hostdb.queue){trends_reply(app,job,g_strdup("Host database unavailable.\n"));free_job(job);return;}
+    queue_job(app,job);
 }
 
 static gboolean history_query(AppContext *app, MYSQL *conn, const HostDBJob *job)
@@ -578,6 +684,7 @@ static gboolean process(AppContext *app, MYSQL *conn, const HostDBJob *job)
     if (job->type==DB_OBSERVATION) return save_extra_observation(conn, job);
     if (job->type==DB_RESTORE) { restore(app,conn); return TRUE; }
     if (job->type==DB_COLLECTION) return save_collection(app, conn, job);
+    if (job->type==DB_TRENDS_QUERY) return trends_query(app,conn,job);
     if (job->type==DB_HISTORY_QUERY) return history_query(app, conn, job);
     if (job->type==DB_CLEANUP) return cleanup_history(conn);
     gchar *name=esc(conn,job->host.hostname);
@@ -673,6 +780,7 @@ static gpointer worker(gpointer data)
 			red, mysql_error(conn), nml);
             } else ok=process(app,conn,job);
         }
+        if (!ok && job->type==DB_TRENDS_QUERY) trends_reply(app,job,g_strdup("Historical query failed: database unavailable or SQL error.\n"));
         g_mutex_lock(&db->mutex);
         db->jobs_processed++;
         if (!ok) db->jobs_failed++;

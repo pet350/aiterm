@@ -1,0 +1,3 @@
+# 0.9.15-alpha-1b
+
+Historical resource trends: load, memory, swap and disk, separated by collector. Windows: 1h, 6h, 24h (default), 7d, 30d. Host glob filtering precedes the 200000-row cap. Sample-weighted statistics, latest age, maximum gap, threshold counts and longest observed pressure run. Fixed thresholds: load 2 (not CPU-normalized), memory/disk 90%, swap 50%; gaps over 900 seconds break runs. Disk regression projections require three samples spanning at least one day and positive slope above 0.01 percentage points/day. No swap capacity is omitted, not treated as missing usage of zero percent. No schema or AI changes. User's strip_ansi and debug changes preserved. Full build and database testing pending.

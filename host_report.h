@@ -20,8 +20,7 @@ typedef enum {
 } HostReportType;
 
 
-#define REPORT_INTERVAL ((gint64)3600 * G_USEC_PER_SEC)
-#define REPORT_RETRY (60 * G_USEC_PER_SEC * (gint64)1)
+#define REPORT_RETRY ((gint64)60 * G_USEC_PER_SEC)
 #define REPORT_MAX_BYTES 48000U
 
 typedef struct {
@@ -29,6 +28,8 @@ typedef struct {
     guint64 through;
 } ReportJob;
 
+void host_report_defaults(AppContext *app);
+gboolean host_report_configure(AppContext *app, gboolean periodic, gboolean events, guint minutes);
 void host_report_init(AppContext *app);
 void host_report_shutdown(AppContext *app);
 gboolean host_report_request(AppContext *app, const char *pattern);

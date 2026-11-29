@@ -25,6 +25,7 @@ typedef enum {
     DB_HISTORY_QUERY,
     DB_CLEANUP,
     DB_OBSERVATION,
+    DB_TRENDS_QUERY,
     DB_QUIT
 } HostJobType;
 
@@ -70,6 +71,7 @@ void host_db_save_collection_result(AppContext *app, const HostDetails *host,
 typedef void (*HostDBReportCallback)(AppContext *, const char *, gpointer);
 void host_db_query_history(AppContext *app, const char *hostname, guint hours,
                            guint limit, HostDBReportCallback callback, gpointer data);
+void host_db_query_trends(AppContext *,const char *,guint,HostDBReportCallback,gpointer);
 void host_db_queue_cleanup(AppContext *app);
 gchar *host_db_format_status(AppContext *app);
 #endif

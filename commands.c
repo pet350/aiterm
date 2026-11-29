@@ -521,6 +521,28 @@ static void cmd_hosts_history(AppContext *app, const char *args)
     g_strfreev(words);
 }
 
+static void cmd_hosts_trends(AppContext *app,const char *args)
+{
+    gchar **words=g_strsplit_set(args?args:""," \t\r\n",-1);
+    const char *tokens[3]={0}; guint n=0;
+    for (guint i=0;words[i] && n<3;i++) if (*words[i]) tokens[n++]=words[i];
+    guint hours=24;
+    gboolean valid=n<3;
+    if (n==2) {
+        const char *windows[]={"1h","6h","24h","7d","30d"};
+        const guint durations[]={1,6,24,168,720};
+        valid=FALSE;
+        for (guint i=0;i<G_N_ELEMENTS(windows);i++) if (!strcmp(tokens[1],windows[i])) { hours=durations[i]; valid=TRUE; break; }
+    }
+    if (!valid || (n && strlen(tokens[0])>=sizeof(((HostDetails *)0)->hostname)))
+        write_to_ai_pane(app,"Host trends: ","Usage: /hosts trends [hostname/glob] [1h|6h|24h|7d|30d]\n","system_tag","body_tag");
+    else {
+        host_db_query_trends(app,n?tokens[0]:"*",hours,history_to_ai,NULL);
+        write_to_ai_pane(app,"Host trends: ","Historical query queued.\n","system_tag","body_tag");
+    }
+    g_strfreev(words);
+}
+
 static void cmd_hosts_analyzer(AppContext *app, const char *args)
 {
     gchar *a=g_strdup(args?args:""); g_strstrip(a); gchar *r;
@@ -552,7 +574,25 @@ static void cmd_hosts_report(AppContext *app,const char *args)
     if(!*arg || !g_ascii_strcasecmp(arg,"status")) {
         gchar *status=host_report_status(app); write_to_ai_pane(app,"Host Report: ",status,"system_tag","body_tag"); g_free(status);
     } else if(!g_ascii_strcasecmp(arg,"now")) cmd_hosts_analyze(app,"");
-    else write_to_ai_pane(app,"Host Report: ","Usage: /hosts report status|now","system_tag","body_tag");
+    else {
+        HostReportContext *r=&app->host_report;
+        gboolean periodic=r->periodic_enabled, events=r->event_enabled, valid=TRUE;
+        guint minutes=r->interval_minutes;
+        if(!strcmp(arg,"on")) periodic=events=TRUE;
+        else if(!strcmp(arg,"off")) periodic=events=FALSE;
+        else if(!strcmp(arg,"periodic on")) periodic=TRUE;
+        else if(!strcmp(arg,"periodic off")) periodic=FALSE;
+        else if(!strcmp(arg,"events on")) events=TRUE;
+        else if(!strcmp(arg,"events off")) events=FALSE;
+        else if(g_str_has_prefix(arg,"interval ")) {
+            gchar *end=NULL; guint64 n=g_ascii_strtoull(arg+9,&end,10);
+            valid=end!=arg+9 && !*end && n>=1 && n<=1440;
+            if(valid) minutes=(guint)n;
+        } else valid=FALSE;
+        if(valid && host_report_configure(app,periodic,events,minutes))
+            write_to_ai_pane(app,"Host Report: ","Settings applied. Use /save config to persist.","system_tag","body_tag");
+        else write_to_ai_pane(app,"Host Report: ","Usage: /hosts report status|now|on|off|periodic on|periodic off|events on|events off|interval <1-1440 minutes>","system_tag","body_tag");
+    }
     g_free(arg);
 }
 
@@ -583,6 +623,7 @@ static CommandRegistry registry[] = {
     {"hosts analyze", "Queue read-only AI host analysis [hostname/glob]", cmd_hosts_analyze},
     {"hosts events", "List or clear local analyzer events [hostname/glob]", cmd_hosts_events},
     {"hosts db", "Host Analysis database status and retention cleanup", cmd_hosts_db},
+    {"hosts trends", "Historical resource statistics [hostname/glob] [1h|6h|24h|7d|30d]", cmd_hosts_trends},
     {"hosts history", "Query stored Host Analysis SSH history", cmd_hosts_history},
     {"hosts ssh schedule", "Manage explicitly opted-in SSH collection hosts (add/remove/list)", cmd_hosts_ssh_schedule},
     {"hosts ssh collect", "Collect remote Linux telemetry over SSH", cmd_hosts_ssh_collect},
