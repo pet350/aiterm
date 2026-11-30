@@ -36,7 +36,7 @@ guint host_ssh_adaptive_timeout(AppContext *app, const char *hostname, gboolean 
     return seconds;
 }
 
-void record_ssh_timing(SSHJob *job, const HostSSHResult *result)
+void record_ssh_timing(HostSSHJob *job, const HostSSHResult *result)
 {
     if (!job->app->host_analysis.initialized) return;
 
@@ -94,7 +94,7 @@ void record_ssh_timing(SSHJob *job, const HostSSHResult *result)
 
 gboolean ssh_timeout(gpointer data)
 {
-    SSHJob *job = data;
+    HostSSHJob *job = data;
     job->timeout_id = 0;
     job->timed_out = TRUE;
     g_cancellable_cancel(job->cancellable);
@@ -104,7 +104,7 @@ gboolean ssh_timeout(gpointer data)
 
 void ssh_complete(GObject *source, GAsyncResult *async, gpointer data)
 {
-    SSHJob *job = data;
+    HostSSHJob *job = data;
     HostSSHResult result = {0};
     GError *error = NULL;
     result.exit_status = -1;
@@ -184,7 +184,7 @@ gboolean host_ssh_execute_async(AppContext *app, const HostSSHProfile *profile,
         G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_PIPE, error);
     g_ptr_array_free(argv, TRUE);
     if (!process) return FALSE;
-    SSHJob *job = g_new0(SSHJob, 1);
+    HostSSHJob *job = g_new0(HostSSHJob, 1);
     job->app = app;
     job->process = process;
     job->cancellable = g_cancellable_new();

@@ -14,13 +14,13 @@
 #include <math.h>
 
 static void baseline_free(gpointer p) {
-    Baseline *b=p;
+    HostAnalyzerBaseline *b=p;
     g_free(b->text);
     g_free(b); 
 }
 
 static void event_free(gpointer p) {
-    Event *e=p;
+    HostAnalyzerEvent *e=p;
     g_free(e->host);
     g_free(e->metric);
     g_free(e->message);
@@ -30,30 +30,30 @@ static void event_free(gpointer p) {
 static void emit(AppContext *app,const char *host,const char *metric,const char *message)
 {
     HostAnalysisContext *c=&app->host_analysis;
-    Event *e=g_new0(Event,1); e->at=time(NULL); e->host=g_strdup(host); e->metric=g_strdup(metric); e->message=g_strdup(message);
+    HostAnalyzerEvent *e=g_new0(HostAnalyzerEvent,1); e->at=time(NULL); e->host=g_strdup(host); e->metric=g_strdup(metric); e->message=g_strdup(message);
     host_db_save_event(app,host,metric,e->at,message);
     pthread_mutex_lock(&c->mutex);
-    e->sequence = ++c->analyzer_total_events; g_queue_push_tail(c->analyzer_events,e);
-    if(g_queue_get_length(c->analyzer_events)>512) event_free(g_queue_pop_head(c->analyzer_events));
+    e->sequence = ++c->analyzer.total_events; g_queue_push_tail(c->analyzer.events,e);
+    if(g_queue_get_length(c->analyzer.events)>512) event_free(g_queue_pop_head(c->analyzer.events));
     pthread_mutex_unlock(&c->mutex);
 }
 
 /* Baselines are owned exclusively by the analyzer thread. First sample is silent. */
-static Baseline *sample(AppContext *app,const char *host,const char *metric,time_t at,double value,gboolean *fresh,gboolean *first)
+static HostAnalyzerBaseline *sample(AppContext *app,const char *host,const char *metric,time_t at,double value,gboolean *fresh,gboolean *first)
 {
     *fresh=FALSE; *first=FALSE;
     if(at<=0 || !isfinite(value)) return NULL;
-    GHashTable *table=app->host_analysis.analyzer_baselines;
+    GHashTable *table=app->host_analysis.analyzer.baselines;
     gchar *key=g_strdup_printf("%s\n%s",host,metric);
-    Baseline *b=g_hash_table_lookup(table,key);
-    if(!b) { b=g_new0(Baseline,1); b->at=at; b->value=value; g_hash_table_insert(table,key,b); *first=TRUE; *fresh=TRUE; }
+    HostAnalyzerBaseline *b=g_hash_table_lookup(table,key);
+    if(!b) { b=g_new0(HostAnalyzerBaseline,1); b->at=at; b->value=value; g_hash_table_insert(table,key,b); *first=TRUE; *fresh=TRUE; }
     else { g_free(key); if(at>b->at) *fresh=TRUE; }
     return b;
 }
 
 static void threshold(AppContext *app,const char *host,const char *metric,time_t at,double value,double high,double low)
 {
-    gboolean fresh,first; Baseline *b=sample(app,host,metric,at,value,&fresh,&first);
+    gboolean fresh,first; HostAnalyzerBaseline *b=sample(app,host,metric,at,value,&fresh,&first);
     if(!fresh) return;
     gboolean alarm=b->alarm ? value>low : value>=high;
     if(!first && alarm!=b->alarm) { gchar *m=g_strdup_printf("%s: %.1f%% (%s)",metric,value,alarm?"high":"recovered"); emit(app,host,metric,m); g_free(m); }
@@ -62,7 +62,7 @@ static void threshold(AppContext *app,const char *host,const char *metric,time_t
 
 static void change(AppContext *app,const char *host,const char *metric,time_t at,double value,const char *text,gboolean uptime)
 {
-    gboolean fresh,first; Baseline *b=sample(app,host,metric,at,value,&fresh,&first);
+    gboolean fresh,first; HostAnalyzerBaseline *b=sample(app,host,metric,at,value,&fresh,&first);
     if(!fresh) return;
     if(!first && (uptime ? value<b->value : g_strcmp0(text,b->text)!=0)) {
         gchar *m=uptime?g_strdup_printf("Uptime decreased from %.0f to %.0f seconds; possible reboot",b->value,value):g_strdup_printf("%s: %s -> %s",metric,b->text?b->text:"unknown",text?text:"unknown");
@@ -81,7 +81,7 @@ static void errors(AppContext *app,const HostSnmpObservation *o,const char *oid)
     while(g_ascii_isspace(*end)) end++;
     if(errno || *end || count>G_MAXUINT32) return;
     gchar *metric=g_strdup_printf("snmp.errors.%s",oid);
-    gboolean fresh,first; Baseline *b=sample(app,o->target,metric,o->sampled_at,(double)count,&fresh,&first);
+    gboolean fresh,first; HostAnalyzerBaseline *b=sample(app,o->target,metric,o->sampled_at,(double)count,&fresh,&first);
     if(fresh && !first && count>=b->value) {
         double rate=(count-b->value)/difftime(o->sampled_at,b->at);
         gboolean alarm=b->alarm?rate>0.2:rate>=1.0;
@@ -143,21 +143,21 @@ static void evaluate(AppContext *app)
         } else if(g_str_has_prefix(oid,"1.3.6.1.2.1.2.2.1.14.") || g_str_has_prefix(oid,"1.3.6.1.2.1.2.2.1.20.") || g_str_has_prefix(oid,"IF-MIB::ifInErrors.") || g_str_has_prefix(oid,"IF-MIB::ifOutErrors.")) errors(app,o,oid);
     }
     g_free(hosts); g_free(obs);
-    pthread_mutex_lock(&c->mutex); c->analyzer_runs++; c->analyzer_last_run=time(NULL); pthread_mutex_unlock(&c->mutex);
+    pthread_mutex_lock(&c->mutex); c->analyzer.runs++; c->analyzer.last_run=time(NULL); pthread_mutex_unlock(&c->mutex);
 }
 
 static void *worker(void *arg)
 {
     AppContext *app=arg; HostAnalysisContext *c=&app->host_analysis;
     pthread_mutex_lock(&c->mutex);
-    while(c->analyzer_running) {
-        while(c->analyzer_running && !host_analysis_is_enabled(app)) pthread_cond_wait(&c->condition,&c->mutex);
-        if(!c->analyzer_running) break;
-        struct timespec deadline; clock_gettime(CLOCK_REALTIME,&deadline); deadline.tv_sec+=c->analysis_interval?c->analysis_interval:600;
-        int rc=0; while(c->analyzer_running && host_analysis_is_enabled(app) && !c->analyzer_requested && rc==0) rc=pthread_cond_timedwait(&c->condition,&c->mutex,&deadline);
-        if(!c->analyzer_running) break;
+    while(c->analyzer.running) {
+        while(c->analyzer.running && !host_analysis_is_enabled(app)) pthread_cond_wait(&c->condition,&c->mutex);
+        if(!c->analyzer.running) break;
+        struct timespec deadline; clock_gettime(CLOCK_REALTIME,&deadline); deadline.tv_sec+=c->analyzer.interval?c->analyzer.interval:600;
+        int rc=0; while(c->analyzer.running && host_analysis_is_enabled(app) && !c->analyzer.requested && rc==0) rc=pthread_cond_timedwait(&c->condition,&c->mutex,&deadline);
+        if(!c->analyzer.running) break;
         if(!host_analysis_is_enabled(app)) continue;
-        c->analyzer_requested=FALSE; pthread_mutex_unlock(&c->mutex); evaluate(app); pthread_mutex_lock(&c->mutex);
+        c->analyzer.requested=FALSE; pthread_mutex_unlock(&c->mutex); evaluate(app); pthread_mutex_lock(&c->mutex);
     }
     pthread_mutex_unlock(&c->mutex); return NULL;
 }
@@ -166,41 +166,41 @@ gboolean host_analyzer_start(AppContext *app)
 {
     HostAnalysisContext *c=&app->host_analysis; if(!c->initialized) return FALSE;
     pthread_mutex_lock(&c->mutex);
-    if(c->analyzer_started) { pthread_mutex_unlock(&c->mutex); return TRUE; }
-    if(!c->analyzer_baselines) c->analyzer_baselines=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,baseline_free);
-    if(!c->analyzer_events) c->analyzer_events=g_queue_new();
-    c->analyzer_running=TRUE; c->analyzer_requested=TRUE;
-    c->analyzer_started=pthread_create(&c->analyzer_thread,NULL,worker,app)==0;
-    if(!c->analyzer_started) c->analyzer_running=FALSE;
-    gboolean ok=c->analyzer_started; pthread_mutex_unlock(&c->mutex); return ok;
+    if(c->analyzer.started) { pthread_mutex_unlock(&c->mutex); return TRUE; }
+    if(!c->analyzer.baselines) c->analyzer.baselines=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,baseline_free);
+    if(!c->analyzer.events) c->analyzer.events=g_queue_new();
+    c->analyzer.running=TRUE; c->analyzer.requested=TRUE;
+    c->analyzer.started=pthread_create(&c->analyzer.thread,NULL,worker,app)==0;
+    if(!c->analyzer.started) c->analyzer.running=FALSE;
+    gboolean ok=c->analyzer.started; pthread_mutex_unlock(&c->mutex); return ok;
 }
 
 void host_analyzer_stop(AppContext *app)
 {
     HostAnalysisContext *c=&app->host_analysis; if(!c->initialized) return;
-    pthread_mutex_lock(&c->mutex); gboolean join=c->analyzer_started; c->analyzer_running=FALSE; pthread_cond_broadcast(&c->condition); pthread_mutex_unlock(&c->mutex);
-    if(join) pthread_join(c->analyzer_thread,NULL);
-    pthread_mutex_lock(&c->mutex); c->analyzer_started=FALSE; pthread_mutex_unlock(&c->mutex);
+    pthread_mutex_lock(&c->mutex); gboolean join=c->analyzer.started; c->analyzer.running=FALSE; pthread_cond_broadcast(&c->condition); pthread_mutex_unlock(&c->mutex);
+    if(join) pthread_join(c->analyzer.thread,NULL);
+    pthread_mutex_lock(&c->mutex); c->analyzer.started=FALSE; pthread_mutex_unlock(&c->mutex);
 }
 
 void host_analyzer_destroy(AppContext *app)
 {
     HostAnalysisContext *c=&app->host_analysis; host_analyzer_stop(app);
-    if(c->analyzer_baselines) g_hash_table_destroy(c->analyzer_baselines);
-    if(c->analyzer_events) g_queue_free_full(c->analyzer_events,event_free);
-    c->analyzer_baselines=NULL; c->analyzer_events=NULL;
+    if(c->analyzer.baselines) g_hash_table_destroy(c->analyzer.baselines);
+    if(c->analyzer.events) g_queue_free_full(c->analyzer.events,event_free);
+    c->analyzer.baselines=NULL; c->analyzer.events=NULL;
 }
 
 gboolean host_analyzer_run(AppContext *app)
 {
     HostAnalysisContext *c=&app->host_analysis; if(!c->initialized) return FALSE;
-    pthread_mutex_lock(&c->mutex); gboolean ok=c->analyzer_running && host_analysis_is_enabled(app); if(ok) { c->analyzer_requested=TRUE; pthread_cond_broadcast(&c->condition); } pthread_mutex_unlock(&c->mutex); return ok;
+    pthread_mutex_lock(&c->mutex); gboolean ok=c->analyzer.running && host_analysis_is_enabled(app); if(ok) { c->analyzer.requested=TRUE; pthread_cond_broadcast(&c->condition); } pthread_mutex_unlock(&c->mutex); return ok;
 }
 
 gchar *host_analyzer_status(AppContext *app)
 {
     HostAnalysisContext *c=&app->host_analysis; if(!c->initialized) return g_strdup("Analyzer unavailable\n");
-    pthread_mutex_lock(&c->mutex); gchar *s=g_strdup_printf("Analyzer: %s\nInterval: %u seconds\nRuns: %" G_GUINT64_FORMAT "\nEvents generated: %" G_GUINT64_FORMAT "\nBuffered events: %u / 512\nLast run (epoch): %lld\nAI reporting: see /hosts report status\n",c->analyzer_running?(host_analysis_is_enabled(app)?"running":"suspended"):"stopped",c->analysis_interval,c->analyzer_runs,c->analyzer_total_events,c->analyzer_events?g_queue_get_length(c->analyzer_events):0,(long long)c->analyzer_last_run); pthread_mutex_unlock(&c->mutex); return s;
+    pthread_mutex_lock(&c->mutex); gchar *s=g_strdup_printf("Analyzer: %s\nInterval: %u seconds\nRuns: %" G_GUINT64_FORMAT "\nEvents generated: %" G_GUINT64_FORMAT "\nBuffered events: %u / 512\nLast run (epoch): %lld\nAI reporting: see /hosts report status\n",c->analyzer.running?(host_analysis_is_enabled(app)?"running":"suspended"):"stopped",c->analyzer.interval,c->analyzer.runs,c->analyzer.total_events,c->analyzer.events?g_queue_get_length(c->analyzer.events):0,(long long)c->analyzer.last_run); pthread_mutex_unlock(&c->mutex); return s;
 }
 
 gchar *host_analyzer_events(AppContext *app,const char *pattern)
@@ -208,14 +208,14 @@ gchar *host_analyzer_events(AppContext *app,const char *pattern)
     HostAnalysisContext *c=&app->host_analysis; if(!c->initialized) return g_strdup("Analyzer unavailable\n");
     GString *s=g_string_new(NULL); gchar *p=g_ascii_strdown(pattern&&*pattern?pattern:"*",-1);
     pthread_mutex_lock(&c->mutex);
-    for(GList *l=c->analyzer_events?c->analyzer_events->head:NULL;l;l=l->next) { Event *e=l->data; gchar *h=g_ascii_strdown(e->host,-1); gboolean match=g_pattern_match_simple(p,h); g_free(h); if(match) g_string_append_printf(s,"%lld | %s | %s | %s\n",(long long)e->at,e->host,e->metric,e->message); }
+    for(GList *l=c->analyzer.events?c->analyzer.events->head:NULL;l;l=l->next) { HostAnalyzerEvent *e=l->data; gchar *h=g_ascii_strdown(e->host,-1); gboolean match=g_pattern_match_simple(p,h); g_free(h); if(match) g_string_append_printf(s,"%lld | %s | %s | %s\n",(long long)e->at,e->host,e->metric,e->message); }
     pthread_mutex_unlock(&c->mutex); g_free(p); if(!s->len) g_string_append(s,"No matching events.\n"); return g_string_free(s,FALSE);
 }
 
 void host_analyzer_clear(AppContext *app)
 {
     HostAnalysisContext *c=&app->host_analysis; if(!c->initialized) return;
-    pthread_mutex_lock(&c->mutex); if(c->analyzer_events) while(!g_queue_is_empty(c->analyzer_events)) event_free(g_queue_pop_head(c->analyzer_events)); pthread_mutex_unlock(&c->mutex);
+    pthread_mutex_lock(&c->mutex); if(c->analyzer.events) while(!g_queue_is_empty(c->analyzer.events)) event_free(g_queue_pop_head(c->analyzer.events)); pthread_mutex_unlock(&c->mutex);
 }
 
 /* Copy a bounded batch of events and their hostnames under the analyzer lock. */
@@ -226,8 +226,8 @@ gchar *host_analyzer_report_batch(AppContext *app, guint64 after, guint64 *throu
     *through=after;
     pthread_mutex_lock(&c->mutex);
     guint n=0;
-    for(GList *l=c->analyzer_events?c->analyzer_events->head:NULL;l && n<2;l=l->next) {
-        Event *e=l->data;
+    for(GList *l=c->analyzer.events?c->analyzer.events->head:NULL;l && n<2;l=l->next) {
+        HostAnalyzerEvent *e=l->data;
         if(e->sequence<=after) continue;
         if(!n && e->sequence>after+1) g_string_append_printf(out,"Earlier events unavailable: %" G_GUINT64_FORMAT "\n",e->sequence-after-1);
         gchar *short_message=g_utf8_make_valid(e->message,-1);
@@ -239,8 +239,8 @@ gchar *host_analyzer_report_batch(AppContext *app, guint64 after, guint64 *throu
         if(!found) g_ptr_array_add(hosts,g_strdup(e->host));
         *through=e->sequence; n++;
     }
-    if(!n && c->analyzer_total_events>after) {
-        *through=c->analyzer_total_events;
+    if(!n && c->analyzer.total_events>after) {
+        *through=c->analyzer.total_events;
         g_string_append_printf(out,"%" G_GUINT64_FORMAT " events unavailable (cleared or evicted).\n",*through-after);
     }
     pthread_mutex_unlock(&c->mutex);

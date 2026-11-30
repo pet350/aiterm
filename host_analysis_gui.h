@@ -13,14 +13,6 @@
 
 #include "appcontext.h"
 
-typedef struct {
-    AppContext *app;
-    GtkWidget *window;
-    GtkListStore *store;
-    GtkWidget *details;
-    GtkWidget *summary;
-} HostManager;
-
 // Function Prototypes
 void host_analysis_manager_show(AppContext *app);
 

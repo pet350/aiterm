@@ -180,13 +180,6 @@ gchar *host_db_format_status(AppContext *app)
     return result;
 }
 
-typedef struct {
-    AppContext *app;
-    gchar *report;
-    HostDBReportCallback callback;
-    gpointer user_data;
-} HostDBReport;
-
 static gboolean report_on_main(gpointer data)
 {
     HostDBReport *r = data;
@@ -463,7 +456,7 @@ static gboolean schema(MYSQL *conn)
 
 static gboolean restore_on_main(gpointer data)
 {
-    RestoreResult *r = data;
+    HostDBRestoreResult *r = data;
     AppContext *app = r->app;
     HostAnalysisContext *ctx = &app->host_analysis;
 
@@ -478,8 +471,8 @@ static gboolean restore_on_main(gpointer data)
     for (guint i=0; i<r->hosts->len; i++) {
         const char *name = g_ptr_array_index(r->hosts, i);
         gboolean present = FALSE;
-        for (guint j=0; ctx->ssh_schedule_hosts && j<ctx->ssh_schedule_hosts->len; j++)
-            if (!g_ascii_strcasecmp(name, g_ptr_array_index(ctx->ssh_schedule_hosts,j))) present=TRUE;
+        for (guint j=0; ctx->ssh_schedule.hosts && j<ctx->ssh_schedule.hosts->len; j++)
+            if (!g_ascii_strcasecmp(name, g_ptr_array_index(ctx->ssh_schedule.hosts,j))) present=TRUE;
         if (!present) host_analysis_schedule_add(app, name);
     }
     pthread_mutex_lock(&ctx->mutex);
@@ -543,7 +536,7 @@ static gboolean restore_on_main(gpointer data)
 
 static void restore(AppContext *app, MYSQL *conn)
 {
-    RestoreResult *r = g_new0(RestoreResult,1);
+    HostDBRestoreResult *r = g_new0(HostDBRestoreResult,1);
     r->app=app;
     r->hosts=g_ptr_array_new_with_free_func(g_free);
     r->timings=g_ptr_array_new_with_free_func(g_free);

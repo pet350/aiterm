@@ -249,10 +249,27 @@ void show_add_snmp_dialog(SnmpManagerDialog *dlg) {
 // Show Edit Selected SNMP Target Dialog
 void show_edit_snmp_dialog(SnmpManagerDialog *dlg) {
     GtkTreeSelection *selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(dlg->tree_view));
-    GtkTreeModel *model;
+    GtkTreeModel *model = NULL;
     GtkTreeIter iter;
+    GList *selected_rows = gtk_tree_selection_get_selected_rows(selection, &model);
 
-    if (!gtk_tree_selection_get_selected(selection, &model, &iter)) return;
+    if (!selected_rows) return;
+
+    if (selected_rows->next) {
+        g_list_free_full(selected_rows, (GDestroyNotify)gtk_tree_path_free);
+        GtkWidget *notice = gtk_message_dialog_new(
+            GTK_WINDOW(dlg->dialog),
+            GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+            GTK_MESSAGE_INFO, GTK_BUTTONS_OK,
+            "Select exactly one SNMP target to edit.");
+        gtk_dialog_run(GTK_DIALOG(notice));
+        gtk_widget_destroy(notice);
+        return;
+    }
+
+    gboolean valid = gtk_tree_model_get_iter(model, &iter, selected_rows->data);
+    g_list_free_full(selected_rows, (GDestroyNotify)gtk_tree_path_free);
+    if (!valid) return;
 
     int id = 0;
     gchar *lbl = NULL, *ip = NULL, *comm = NULL, *oid = NULL;
@@ -398,29 +415,67 @@ void on_snmp_toggle_active_clicked(GtkWidget *button, gpointer user_data) {
     refresh_snmp_target_list(dlg);
 }
 
-// Handler for deleting target
+// Handler for deleting selected targets (multi-select aware)
 void on_snmp_delete_clicked(GtkWidget *button, gpointer user_data) {
     SnmpManagerDialog *dlg = (SnmpManagerDialog *)user_data;
     GtkTreeSelection *selection = gtk_tree_view_get_selection(GTK_TREE_VIEW(dlg->tree_view));
-    GtkTreeModel *model;
-    GtkTreeIter iter;
+    GtkTreeModel *model = NULL;
+    GList *selected_rows = gtk_tree_selection_get_selected_rows(selection, &model);
+    if (!selected_rows) return;
 
-    if (gtk_tree_selection_get_selected(selection, &model, &iter)) {
+    // Snapshot database IDs before opening the confirmation dialog.
+    // Tree paths may become invalid if the model is refreshed.
+    GString *query = g_string_new("DELETE FROM snmp_targets WHERE id IN (");
+    guint count = 0;
+    for (GList *l = selected_rows; l != NULL; l = l->next) {
+        GtkTreeIter iter;
+        if (!gtk_tree_model_get_iter(model, &iter, l->data)) continue;
+
         int id;
         gtk_tree_model_get(model, &iter, COL_ID, &id, -1);
+        g_string_append_printf(query, "%s%d", count ? "," : "", id);
+        count++;
+    }
+    g_list_free_full(selected_rows, (GDestroyNotify)gtk_tree_path_free);
 
+    if (!count) {
+        g_string_free(query, TRUE);
+        return;
+    }
+    g_string_append_c(query, ')');
+
+    GtkWidget *confirm = gtk_message_dialog_new(
+        GTK_WINDOW(dlg->dialog),
+        GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        GTK_MESSAGE_WARNING, GTK_BUTTONS_NONE,
+        "Delete %u selected SNMP target%s?", count, count == 1 ? "" : "s");
+    gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(confirm),
+        "This removes the selected targets from the database and polling list.");
+    gtk_dialog_add_buttons(GTK_DIALOG(confirm),
+        "_Cancel", GTK_RESPONSE_CANCEL, "_Delete", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(confirm), GTK_RESPONSE_CANCEL);
+    gint response = gtk_dialog_run(GTK_DIALOG(confirm));
+    gtk_widget_destroy(confirm);
+
+    if (response == GTK_RESPONSE_ACCEPT) {
+        gboolean success = FALSE;
         pthread_mutex_lock(&dlg->app->access.db_mutex);
         if (dlg->app->database.global_db_conn) {
-            char *query = g_strdup_printf("DELETE FROM snmp_targets WHERE id = %d", id);
-            if (mysql_query(dlg->app->database.global_db_conn, query) != 0) {
-                g_printerr("[ERROR]: Failed to delete SNMP target: %s\n", mysql_error(dlg->app->database.global_db_conn));
+            if (mysql_query(dlg->app->database.global_db_conn, query->str) != 0) {
+                g_printerr("[ERROR]: Failed to delete SNMP targets: %s\n",
+                           mysql_error(dlg->app->database.global_db_conn));
+            } else {
+                success = TRUE;
             }
-            g_free(query);
+        } else {
+            g_printerr("[ERROR]: SNMP Manager: Database connection not active.\n");
         }
         pthread_mutex_unlock(&dlg->app->access.db_mutex);
 
-        refresh_snmp_target_list(dlg);
+        // Reload the database view and poller targets once, after deletion.
+        if (success) refresh_snmp_target_list(dlg);
     }
+    g_string_free(query, TRUE);
 }
 
 // Window destroy callback
