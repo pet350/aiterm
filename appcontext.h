@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <gtk/gtk.h>
+#include <gio/gio.h> /* asynchronous SSH job types */
 #include <vte/vte.h>
 #include <stdbool.h>
 #include <json-c/json.h>
@@ -37,7 +38,10 @@
 #define AITERM_WM_CLASS "aiterm"
 #define AITERM_WM_ROLE  "terminal"
 
-// Part of Hoast Analysis
+/* Host Analysis subsystem: all host records, runtime contexts and job types.
+ * Persistent contexts are owned by AppContext; per-request jobs, snapshots,
+ * baselines, events and trend series retain their original independent lifetimes. */
+
 // Define different source collectors
 typedef enum {
     HOST_SOURCE_LOCAL = 0,
@@ -149,6 +153,40 @@ typedef struct {
     guint host_index;
 } HostSnmpObservation;
 
+/* Analyzer records: independently owned by the baseline table and event queue. */
+typedef struct {
+    time_t at;
+    double value;
+    gboolean alarm;
+    char *text;
+} HostAnalyzerBaseline;
+
+typedef struct {
+    time_t at;
+    guint64 sequence;
+    char *host;
+    char *metric;
+    char *message;
+} HostAnalyzerEvent;
+
+/* Analyzer runtime: lifecycle, counters and events retain the host mutex.
+ * Baseline entries remain exclusively owned by the analyzer thread. */
+typedef struct {
+    pthread_t thread;
+    gboolean started, running, requested;
+    GHashTable *baselines; /* HostAnalyzerBaseline values */
+    GQueue *events;       /* HostAnalyzerEvent values */
+    guint64 runs, total_events;
+    time_t last_run;
+    guint interval;
+} HostAnalyzerContext;
+
+/* Explicitly opted-in SSH schedule; GTK main-context owned. */
+typedef struct {
+    GPtrArray *hosts;
+    guint source; /* GLib main-loop timer ID */
+} HostSSHScheduleContext;
+
 typedef struct {
     HostDetails hosts[MAX_HOSTS];
     HostSnmpObservation *snmp_observations;
@@ -157,19 +195,12 @@ typedef struct {
     pthread_mutex_t mutex;
     pthread_cond_t condition;
     pthread_t collector_thread;
-    pthread_t analyzer_thread;
-    gboolean analyzer_started, analyzer_running, analyzer_requested;
-    GHashTable *analyzer_baselines;
-    GQueue *analyzer_events;
-    guint64 analyzer_runs, analyzer_total_events;
-    time_t analyzer_last_run;
+    HostAnalyzerContext analyzer;
     gboolean initialized;
     gboolean running;
     gboolean collector_started;
     guint refresh_interval;
-    guint analysis_interval;
-    GPtrArray *ssh_schedule_hosts; /* explicitly opted-in hosts, main thread */
-    guint ssh_schedule_source; /* GLib main-loop timer ID */
+    HostSSHScheduleContext ssh_schedule;
 } HostAnalysisContext;
 
 /* Zeta-1: dedicated Host Analysis persistence worker; connection owned by worker. */
@@ -184,6 +215,150 @@ typedef struct {
     guint64 jobs_processed;
     guint64 jobs_failed;
 } HostDBContext;
+
+/* Host persistence: worker-owned jobs and main-context replies. */
+typedef void (*HostDBReportCallback)(AppContext *, const char *, gpointer);
+
+typedef enum {
+    DB_RESTORE,
+    DB_SCHEDULE,
+    DB_TIMING,
+    DB_SAMPLE,
+    DB_COLLECTION,
+    DB_HISTORY_QUERY,
+    DB_CLEANUP,
+    DB_OBSERVATION,
+    DB_TRENDS_QUERY,
+    DB_QUIT
+} HostJobType;
+
+typedef struct {
+    HostJobType type;
+    HostDetails host;
+    gboolean enabled;
+    gboolean success;
+    guint duration_ms;
+    char error_message[256];
+    char collector[24];
+    char metric[192];
+    gchar *payload;
+    time_t sampled_at;
+    guint hours;
+    guint limit;
+    HostDBReportCallback report_callback;
+    gpointer callback_data;
+} HostDBJob;
+
+typedef struct {
+    AppContext *app;
+    GPtrArray *hosts;
+    GPtrArray *timings;
+    GPtrArray *snapshots; /* saved SSH samples, owned by restore result */
+} HostDBRestoreResult;
+
+typedef struct {
+    AppContext *app;
+    gchar *report;
+    HostDBReportCallback callback;
+    gpointer user_data;
+} HostDBReport;
+
+/* SSH transport and remote Linux collection: one allocation per request. */
+typedef struct {
+    gboolean success;
+    gboolean timed_out;
+    guint elapsed_ms;
+    gint exit_status;
+    gchar *stdout_text;
+    gchar *stderr_text;
+    gchar *error_message;
+} HostSSHResult;
+
+typedef void (*HostSSHCompletion) (
+    AppContext *app,
+    const HostSSHResult *result,
+    gpointer user_data
+);
+
+typedef struct {
+    AppContext *app;
+    GSubprocess *process;
+    GCancellable *cancellable;
+    HostSSHCompletion completion;
+    gpointer user_data;
+    guint timeout_id;
+    gboolean timed_out;
+    gint64 started_us;
+    gchar *hostname;
+    guint timeout_seconds;
+} HostSSHJob;
+
+typedef struct {
+    gchar *hostname;
+    gboolean quiet;
+} HostRemoteJob;
+
+/* AI reporting: main-context scheduler and per-submission completion data. */
+typedef enum {
+    HOST_REPORT_PERIODIC,
+    HOST_REPORT_EVENT,
+    HOST_REPORT_MANUAL
+} HostReportType;
+
+typedef struct {
+    HostReportType type;
+    guint64 through;
+} HostReportJob;
+
+/* Main-context-owned reporting scheduler; no GTK calls from analyzer workers. */
+typedef struct {
+    guint timer;
+    gboolean periodic_enabled, event_enabled;
+    guint interval_minutes;
+    gboolean stopping, in_flight;
+    gchar *manual_pattern;
+    guint64 acknowledged, submitted, succeeded, failed;
+    gint64 periodic_due, retry_due;
+    time_t last_success;
+} HostReportContext;
+
+/* Historical telemetry: query-owned numerical series, no global scratch buffer. */
+typedef struct {
+    gint64 timestamp;
+    double value;
+} HostTrendPoint;
+
+typedef struct {
+    gchar *host;
+    gchar *collector;
+    gchar *metric;
+    GArray *points;
+} HostTrendSeries;
+
+typedef struct {
+    guint count;
+    double minimum;
+    double maximum;
+    double average;
+    gint64 first;
+    gint64 last;
+    double latest;
+    gint64 max_gap;
+    double slope_per_day;
+    gint64 longest_pressure;
+    guint pressure_samples;
+} HostTrendStats;
+
+/* Host Analysis Manager: GTK main-context-owned window state. */
+typedef struct {
+    AppContext *app;
+    GtkWidget *window;
+    GtkListStore *store;
+    GtkWidget *details;
+    GtkWidget *summary;
+} HostManager;
+
+/* End Host Analysis subsystem types. */
 
 // 0.9.13-omega
 // moved from config.h
@@ -452,6 +627,7 @@ typedef struct {
     GtkWidget *history;
     GtkWidget *snmp;
     GtkWidget *provider;
+    HostManager *host_analysis; /* main-context owned; NULL when closed */
 } ManagerWindows;
 
 // Structure containing Local Command History
@@ -651,18 +827,6 @@ typedef struct {
     gboolean directives_pending;  // A directive send is outstanding for this generation
     guint64  generation;          // Changes whenever active provider configuration changes
 } ProviderRuntime;
-
-/* Main-context-owned reporting scheduler; no GTK calls from analyzer workers. */
-typedef struct {
-    guint timer;
-    gboolean periodic_enabled, event_enabled;
-    guint interval_minutes;
-    gboolean stopping, in_flight;
-    gchar *manual_pattern;
-    guint64 acknowledged, submitted, succeeded, failed;
-    gint64 periodic_due, retry_due;
-    time_t last_success;
-} HostReportContext;
 
 typedef struct AppContext {
     ANSI_Color		ansi;				// colorize the debug messages
