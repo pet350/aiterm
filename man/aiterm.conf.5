@@ -185,3 +185,16 @@ System-wide fallback configuration path.
 .SH SEE ALSO
 .BR aiterm (1),
 .BR aiterm-commands (7)
+.SH HOST ANALYSIS
+.B host_analysis_enabled=1
+Enables Host Analysis at startup (default). Set to 0 to disable.
+Use /save config to persist the selected state. Idle suspension is temporary.
+.TP
+.B host_report_periodic=1
+Enable periodic AI reporting (default enabled).
+.TP
+.B host_report_events=1
+Enable significant-event AI reporting (default enabled).
+.TP
+.B host_report_interval_minutes=60
+Periodic interval, from 1 to 1440 minutes. Automatic reporting sends telemetry to the selected provider.

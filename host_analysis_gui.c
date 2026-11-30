@@ -408,14 +408,14 @@ static void on_destroy(GtkWidget *widget, gpointer data)
 {
     (void)widget;
     HostManager *m = data;
-    g_object_set_data(G_OBJECT(m->app->gui.window), "host-analysis-manager", NULL);
+    m->app->manager.host_analysis = NULL;
     g_free(m);
 }
 
 void host_analysis_manager_show(AppContext *app)
 {
     if (!app || !app->gui.window) return;
-    HostManager *existing = g_object_get_data(G_OBJECT(app->gui.window), "host-analysis-manager");
+    HostManager *existing = app->manager.host_analysis;
     if (existing) {
         gtk_window_present(GTK_WINDOW(existing->window));
         return;
@@ -427,7 +427,7 @@ void host_analysis_manager_show(AppContext *app)
     gtk_window_set_default_size(GTK_WINDOW(m->window), 1000, 640);
     gtk_window_set_transient_for(GTK_WINDOW(m->window), GTK_WINDOW(app->gui.window));
     gtk_style_context_add_class(gtk_widget_get_style_context(m->window), "session-dialog");
-    g_object_set_data(G_OBJECT(app->gui.window), "host-analysis-manager", m);
+    app->manager.host_analysis = m;
     g_signal_connect(m->window, "destroy", G_CALLBACK(on_destroy), m);
 
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);

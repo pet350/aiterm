@@ -145,3 +145,39 @@ commands on systems where mistakes could cause data loss or service disruption.
 .SH SEE ALSO
 .BR aiterm (1),
 .BR aiterm.conf (5)
+.SH HOST ANALYSIS CONTROL
+.B /hosts on
+and
+.B /hosts off
+resume and suspend host collection and analysis.
+.B /hosts toggle
+inverts the configured runtime state.
+.B /hosts status
+shows the effective state. Existing snapshots and events remain readable.
+Idle suspension restores the previous state on activity.
+.TP
+.B /hosts analyze [hostname/glob]
+Queue a read-only AI report for matching hosts (all hosts by default).
+.TP
+.B /hosts report status
+Show reporting state, pending event sequences and request counters.
+.TP
+.B /hosts report now
+Queue an immediate full-inventory AI report.
+Automatic reports are suspended by the Host Analysis toggle and idle manager.
+.TP
+.B /hosts report on|off
+Enable or disable both automatic report modes. Manual reports remain available when Host Analysis is enabled.
+.TP
+.B /hosts report periodic on|off
+Control scheduled reports independently.
+.TP
+.B /hosts report events on|off
+Control significant-event reports independently. Buffered events remain pending when disabled.
+.TP
+.B /hosts report interval MINUTES
+Set periodic interval (1 to 1440 minutes); use /save config to persist settings.
+.SH HISTORICAL TRENDS
+.TP
+.B /hosts trends [hostname/glob] [1h|6h|24h|7d|30d]
+Show local and SSH load, memory, swap and disk statistics. Default window is 24 hours. Failed and invalid samples are excluded. The newest 200000 matching rows are considered; a cap warning indicates incomplete coverage. Pressure runs break at gaps over 15 minutes. Disk projections are rough linear extrapolations. No AI request is made.

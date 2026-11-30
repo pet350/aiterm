@@ -304,7 +304,7 @@ void host_analysis_set_enabled(AppContext *app, gboolean enabled)
     gboolean changed = host_analysis_is_enabled(app) != !!enabled;
     g_atomic_int_set(&app->sys.host_analysis_enabled, !!enabled);
     if (ctx->initialized) {
-        if (changed && enabled && ctx->analyzer_running) ctx->analyzer_requested = TRUE;
+        if (changed && enabled && ctx->analyzer.running) ctx->analyzer.requested = TRUE;
         pthread_cond_broadcast(&ctx->condition);
         pthread_mutex_unlock(&ctx->mutex);
     }
@@ -356,8 +356,8 @@ static gboolean ssh_schedule_tick(gpointer data)
     HostAnalysisContext *ctx = &app->host_analysis;
     if (!ctx->initialized || !ctx->running) return G_SOURCE_REMOVE;
     if (!host_analysis_is_enabled(app)) return G_SOURCE_CONTINUE;
-    for (guint i = 0; ctx->ssh_schedule_hosts && i < ctx->ssh_schedule_hosts->len; i++) {
-        const char *hostname = g_ptr_array_index(ctx->ssh_schedule_hosts, i);
+    for (guint i = 0; ctx->ssh_schedule.hosts && i < ctx->ssh_schedule.hosts->len; i++) {
+        const char *hostname = g_ptr_array_index(ctx->ssh_schedule.hosts, i);
         GError *error = NULL;
         if (!host_linux_remote_collect_scheduled(app, hostname, &error)) {
             g_message("Host Analysis schedule %s: %s", hostname,
@@ -374,20 +374,20 @@ gboolean host_analysis_schedule_add(AppContext *app, const char *hostname)
         strlen(hostname) >= sizeof(((HostDetails *)0)->hostname) ||
         hostname[0] == '-' || strpbrk(hostname, "\\/;|&$`'\"<>!(){}[] \t\n")) return FALSE;
     HostAnalysisContext *ctx = &app->host_analysis;
-    if (!ctx->ssh_schedule_hosts)
-        ctx->ssh_schedule_hosts = g_ptr_array_new_with_free_func(g_free);
-    for (guint i = 0; i < ctx->ssh_schedule_hosts->len; i++)
-        if (g_ascii_strcasecmp(hostname, g_ptr_array_index(ctx->ssh_schedule_hosts, i)) == 0)
+    if (!ctx->ssh_schedule.hosts)
+        ctx->ssh_schedule.hosts = g_ptr_array_new_with_free_func(g_free);
+    for (guint i = 0; i < ctx->ssh_schedule.hosts->len; i++)
+        if (g_ascii_strcasecmp(hostname, g_ptr_array_index(ctx->ssh_schedule.hosts, i)) == 0)
             return TRUE;
-    g_ptr_array_add(ctx->ssh_schedule_hosts, g_strdup(hostname));
+    g_ptr_array_add(ctx->ssh_schedule.hosts, g_strdup(hostname));
     host_db_save_schedule(app, hostname, TRUE);
     return TRUE;
 }
 
 gboolean host_analysis_schedule_remove(AppContext *app, const char *hostname)
 {
-    if (!app || !app->host_analysis.ssh_schedule_hosts || !hostname) return FALSE;
-    GPtrArray *hosts = app->host_analysis.ssh_schedule_hosts;
+    if (!app || !app->host_analysis.ssh_schedule.hosts || !hostname) return FALSE;
+    GPtrArray *hosts = app->host_analysis.ssh_schedule.hosts;
     for (guint i = 0; i < hosts->len; i++)
         if (g_ascii_strcasecmp(hostname, g_ptr_array_index(hosts, i)) == 0) {
             g_ptr_array_remove_index(hosts, i);
@@ -399,11 +399,11 @@ gboolean host_analysis_schedule_remove(AppContext *app, const char *hostname)
 
 gchar *host_analysis_schedule_list(AppContext *app)
 {
-    if (!app || !app->host_analysis.ssh_schedule_hosts ||
-        !app->host_analysis.ssh_schedule_hosts->len)
+    if (!app || !app->host_analysis.ssh_schedule.hosts ||
+        !app->host_analysis.ssh_schedule.hosts->len)
         return g_strdup("No SSH hosts scheduled. Add with /hosts ssh schedule add <hostname>\n");
     GString *out = g_string_new("Scheduled SSH hosts (300-second interval, persistent):\n");
-    GPtrArray *hosts = app->host_analysis.ssh_schedule_hosts;
+    GPtrArray *hosts = app->host_analysis.ssh_schedule.hosts;
     for (guint i = 0; i < hosts->len; i++)
         g_string_append_printf(out, "  %s\n", (char *)g_ptr_array_index(hosts, i));
     return g_string_free(out, FALSE);
@@ -423,9 +423,9 @@ int host_analysis_init(AppContext *app)
     context->running = FALSE;
     context->collector_started = FALSE;
     context->refresh_interval = 300;
-    context->analysis_interval = 600;
-    context->ssh_schedule_hosts = NULL;
-    context->ssh_schedule_source = 0;
+    context->analyzer.interval = 600;
+    context->ssh_schedule.hosts = NULL;
+    context->ssh_schedule.source = 0;
 
     if (pthread_mutex_init(&context->mutex, NULL) != 0)
         return -1;
@@ -468,8 +468,8 @@ void host_analysis_start(AppContext *app)
     context->collector_started = TRUE;
     pthread_mutex_unlock(&context->mutex);
     host_analyzer_start(app);
-    if (!context->ssh_schedule_source)
-        context->ssh_schedule_source = g_timeout_add_seconds(300, ssh_schedule_tick, app);
+    if (!context->ssh_schedule.source)
+        context->ssh_schedule.source = g_timeout_add_seconds(300, ssh_schedule_tick, app);
 }
 
 void host_analysis_stop(AppContext *app)
@@ -493,9 +493,9 @@ void host_analysis_stop(AppContext *app)
     host_analyzer_stop(app);
     if (join_thread)
         pthread_join(context->collector_thread, NULL);
-    if (context->ssh_schedule_source) {
-        g_source_remove(context->ssh_schedule_source);
-        context->ssh_schedule_source = 0;
+    if (context->ssh_schedule.source) {
+        g_source_remove(context->ssh_schedule.source);
+        context->ssh_schedule.source = 0;
     }
 }
 
@@ -511,13 +511,13 @@ void host_analysis_shutdown(AppContext *app)
 
     host_analysis_stop(app);
     host_analyzer_destroy(app);
-    if (context->ssh_schedule_source) {
-        g_source_remove(context->ssh_schedule_source);
-        context->ssh_schedule_source = 0;
+    if (context->ssh_schedule.source) {
+        g_source_remove(context->ssh_schedule.source);
+        context->ssh_schedule.source = 0;
     }
-    if (context->ssh_schedule_hosts) {
-        g_ptr_array_free(context->ssh_schedule_hosts, TRUE);
-        context->ssh_schedule_hosts = NULL;
+    if (context->ssh_schedule.hosts) {
+        g_ptr_array_free(context->ssh_schedule.hosts, TRUE);
+        context->ssh_schedule.hosts = NULL;
     }
     g_free(context->snmp_observations);
     context->snmp_observations = NULL;

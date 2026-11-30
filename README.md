@@ -1,23 +1,4 @@
-## Delta-3: SSH transport foundation (test candidate)
-
-This release adds `host_ssh.c/.h`, an asynchronous OpenSSH transport with
-key/config authentication, connection and execution timeouts, stdout/stderr
-capture, and exit-status reporting. It does not yet collect remote host metrics.
-
-Smoke test from AITerm's input pane: `/hosts ssh test xen.gigaware.lan`.
-The test runs `uname -s` remotely using the local user's OpenSSH config and
-returns its result to the AI pane without blocking the GTK main loop. The
-remote host key must already be trusted; interactive prompts are disabled.
-
-Other collectors, SNMP polling, the Host Analysis Manager theme, and Ctrl+Tab
-are unchanged. Password authentication is intentionally unsupported.
-
-**Build/runtime status:** source inspection only; not compiled or tested here
-because GTK/VTE/GLib development packages are absent from this environment.
-
----
-
-# aiterm
+# AITerm
 
 ## The AI-Augmented Terminal Emulator
 
@@ -26,9 +7,10 @@ and VTE, with a dedicated AI pane alongside the terminal. It combines
 normal shell work, persistent MariaDB-backed sessions, AI-assisted
 terminal analysis, optional automatic command execution, SNMP telemetry,
 a provider abstraction, caching, noise filtering, rate limiting,
-export/printing, and session-aware configuration.
+export/printing, session-aware configuration, infrastructure monitoring,
+historical resource analysis, and read-only AI-assisted host reporting.
 
-> **Current source tree:** 0.9.13-epsilon-fix1 / October 2026\
+> **Current source tree:** 0.9.15-alpha-1c (includes SNMP Manager hotfix) / November 2026\
 > **Primary build system:** GNU Make\
 > **Configuration file:** searched in several locations, falling back to
 > `/etc/aiterm.conf` (see [Configuration](#configuration))
@@ -41,7 +23,57 @@ The project is built around one principle:
 
 ------------------------------------------------------------------------
 
-## What's New in 0.9.13-epsilon-fix1
+## What's New in 0.9.15-alpha-1c
+
+The 0.9.15 series focuses on **infrastructure intelligence**: collect and
+retain observations locally, calculate trends without AI requests, and use
+AI to interpret selected infrastructure evidence.
+
+### Alpha-1c: architecture and SNMP Manager fix
+
+- Centralized named Host Analysis structures, enumerations and callback
+  types in `appcontext.h`, leaving module headers focused on their APIs.
+- Grouped analyzer state under `app->host_analysis.analyzer` and scheduled
+  SSH collection under `app->host_analysis.ssh_schedule`.
+- Registered the Host Analysis Manager under `app->manager.host_analysis`.
+- Preserved independently allocated asynchronous jobs and trend series;
+  no singleton job buffers or intended changes to collection/reporting logic.
+- Fixed SNMP Manager Edit and Delete in GTK multiple-selection mode.
+  Edit requires one selected row; Delete supports confirmed bulk deletion,
+  with Cancel as the default. Toggle Active remains multi-select capable.
+- No new dependencies or database schema changes in alpha-1c. A clean
+  rebuild is required because the `AppContext` layout changed.
+
+### Alpha-1a / alpha-1b: historical resource trends
+
+- Historical load, memory, swap and root-disk statistics from successful
+  local and SSH samples, with independent collector series.
+- Selectable 1-hour, 6-hour, 24-hour, 7-day and 30-day windows; hostname
+  glob filtering and sample freshness information.
+- Sustained threshold pressure and disk growth projections calculated
+  locally, without consuming AI tokens.
+- Corrected ANSI escape stripping for plain-text AI pane output.
+
+### 0.9.14: Host Analysis foundation
+
+- Local Linux and systemd collection, imported SNMP observations, and
+  opt-in remote Linux collection through OpenSSH.
+- Dedicated MariaDB worker for inventory, latest observations, historical
+  telemetry and retention cleanup.
+- Local change detection, event history, periodic and event-driven
+  read-only AI reports, and independent automatic reporting controls.
+- Host Analysis Manager with hostname/source filtering, SSH collection
+  controls and reporting settings.
+- Host Analysis master toggle integrated with idle suspension; standalone
+  SNMP polling remains independent.
+
+See [Host Analysis and Historical Trends](#host-analysis-and-historical-trends)
+and the [alpha-1c release notes](RELEASE-alpha-1c.md) for details. The
+[SNMP hotfix notes](RELEASE-alpha-1c-snmp-fix.md) describe the selection fix.
+This is an alpha release; target-system regression testing of alpha-1c and
+its SNMP hotfix is still required before treating it as production-ready.
+
+## Earlier Release Highlights
 
 ### 0.9.13-epsilon-fix1
 
@@ -102,15 +134,15 @@ The project is built around one principle:
 
 ## Table of Contents
 
-1.  [Architecture at a Glance](#architecture-at-a-glance)
-2.  [Major Features](#major-features)
-3.  [System Requirements](#system-requirements)
-4.  [Build Dependencies](#build-dependencies)
-5.  [Building from Source](#building-from-source)
-6.  [Installing](#installing)
-7.  [Configuration](#configuration)
-8.  [Encrypted Credentials](#encrypted-credentials)
-9.  [AI Providers](#ai-providers)
+1. [Architecture at a Glance](#architecture-at-a-glance)
+2. [Major Features](#major-features)
+3. [System Requirements](#system-requirements)
+4. [Build Dependencies](#build-dependencies)
+5. [Building from Source](#building-from-source)
+6. [Installing](#installing)
+7. [Configuration](#configuration)
+8. [Encrypted Credentials](#encrypted-credentials)
+9. [AI Providers](#ai-providers)
 10. [Provider Manager and API Keys Window](#provider-manager-and-api-keys-window)
 11. [AutoChunk and Context Budget](#autochunk-and-context-budget)
 12. [MariaDB Database](#mariadb-database)
@@ -125,25 +157,28 @@ The project is built around one principle:
 21. [Rate Limiting](#rate-limiting)
 22. [AI Retry](#ai-retry)
 23. [SNMP Monitoring](#snmp-monitoring)
-24. [Sessions and Persistent Context](#sessions-and-persistent-context)
-25. [History Manager](#history-manager)
-26. [Exporting Sessions](#exporting-sessions)
-27. [Printing](#printing)
-28. [Multi-Tab Terminal](#multi-tab-terminal)
-29. [Other GUI Features](#other-gui-features)
-30. [XML Payload Tagging](#xml-payload-tagging)
-31. [Debugging](#debugging)
-32. [Command Reference](#command-reference)
-33. [Command-Line Options](#command-line-options)
-34. [Environment Variables](#environment-variables)
-35. [Configuration Reference](#configuration-reference)
-36. [Troubleshooting](#troubleshooting)
-37. [Development Notes](#development-notes)
-38. [Project File Map](#project-file-map)
-39. [Security Notes](#security-notes)
-40. [Known Limitations and Source-Tree Caveats](#known-limitations-and-source-tree-caveats)
-41. [Recommended First-Run Procedure](#recommended-first-run-procedure)
-42. [License](#license)
+24. [Host Analysis and Historical Trends](#host-analysis-and-historical-trends)
+25. [Sessions and Persistent Context](#sessions-and-persistent-context)
+26. [History Manager](#history-manager)
+27. [Exporting Sessions](#exporting-sessions)
+28. [Printing](#printing)
+29. [Multi-Tab Terminal](#multi-tab-terminal)
+30. [Other GUI Features](#other-gui-features)
+31. [XML Payload Tagging](#xml-payload-tagging)
+32. [Debugging](#debugging)
+33. [Command Reference](#command-reference)
+34. [Command-Line Options](#command-line-options)
+35. [Environment Variables](#environment-variables)
+36. [Configuration Reference](#configuration-reference)
+37. [Troubleshooting](#troubleshooting)
+38. [Development Notes](#development-notes)
+39. [Project File Map](#project-file-map)
+40. [Security Notes](#security-notes)
+41. [Known Limitations and Source-Tree Caveats](#known-limitations-and-source-tree-caveats)
+42. [Recommended First-Run Procedure](#recommended-first-run-procedure)
+43. [License](#license)
+44. [Man Pages](#man-pages)
+45. [Development Roadmap](#development-roadmap)
 
 ------------------------------------------------------------------------
 
@@ -252,6 +287,14 @@ Polls configured targets and OIDs, shows a scrolling ticker, optionally
 sends telemetry to the AI, and provides a GUI and command interface for
 managing targets.
 
+## Infrastructure monitoring and intelligence
+
+Host Analysis combines local Linux, systemd, SNMP and explicitly opted-in
+SSH observations into a host inventory. Historical data and significant
+changes are retained in MariaDB. The local trend engine provides numerical
+statistics without contacting an AI provider, while optional read-only
+AI reports interpret current host evidence.
+
 ## AutoChunk
 
 Provider-aware context budgeting keeps each stateless API request within
@@ -283,7 +326,7 @@ network interface at startup; otherwise it exits (see
 Required to build:
 
 -   GCC or a compatible C compiler, GNU Make, `pkg-config`
--   GTK 3, VTE 2.91, GLib 2.x
+-   GTK 3, VTE 2.91, GLib 2.x (including GIO)
 -   libcurl, json-c
 -   MariaDB/MySQL client development libraries
 -   OpenSSL (libcrypto), libuuid, Net-SNMP
@@ -291,7 +334,8 @@ Required to build:
 -   `uuidgen` (used to generate the build ID)
 
 A running MariaDB/MySQL server is needed for sessions, history, noise
-filters, policies, and SNMP targets.
+filters, policies, SNMP targets, and historical Host Analysis data.
+The OpenSSH client (`ssh`) is required for remote host collection.
 
 ------------------------------------------------------------------------
 
@@ -331,6 +375,7 @@ Verify the main dependencies:
 ``` bash
 pkg-config --modversion gtk+-3.0
 pkg-config --modversion glib-2.0
+pkg-config --modversion gio-2.0
 pkg-config --modversion vte-2.91
 pkg-config --modversion libcurl
 pkg-config --modversion json-c
@@ -342,8 +387,8 @@ The Makefile links with: `pthread curl crypto uuid netsnmp`.
 
 Install the development packages for: `gtk3`, `vte`, `glib2`, `libcurl`,
 `json-c`, `mariadb-connector-c`, `openssl`, `libuuid`, `net-snmp`,
-`pkg-config`, `make`, `gcc`. This source tree was most recently built and
-tested on openSUSE.
+`pkg-config`, `make`, `gcc`. Install the GLib resource compiler and `uuidgen` as well.
+Use OpenSSH for remote collection.
 
 The code includes `<mariadb/mysql.h>` and the Makefile may add
 `-I/usr/include/mysql/` on some distributions. If `mysql.h` cannot be
@@ -402,9 +447,10 @@ sudo make install
 
 | Target            | Action                                                       |
 |-------------------|--------------------------------------------------------------|
-| `make install`    | Builds, then runs `install-bin` and `install-db`             |
+| `make install`    | Builds, then runs `install-bin`, `install-db` and `install-man`             |
 | `make install-bin`| Installs `aiterm` to `$(DESTDIR)$(PREFIX)/bin` (mode 0755)   |
 | `make install-db` | Installs `db/*.sql` to `$(DESTDIR)$(DATADIR)/aiterm/db`      |
+| `make install-man`| Installs the three bundled man pages                         |
 | `make uninstall`  | Removes only what install placed                             |
 
 Defaults: `PREFIX=/usr/local`, `DATADIR=/usr/share`, so the binary goes to
@@ -423,9 +469,9 @@ the same value. You can also override the location at run time with
 `AITERM_SQL_DIR`.
 
 > **Note:** `install-db` copies `db/*.sql`. If there is no `db/` directory
-> it prints a warning and skips the schema install. The source archive
-> reviewed for this README does not contain a `db/` directory (see
-> [MariaDB Database](#mariadb-database)).
+> it prints a warning and skips the schema install. This release includes
+> `db/001_...sql` through `db/008_host_analysis_zeta.sql`. See
+> [MariaDB Database](#mariadb-database) for schema requirements.
 
 For development you can also run `./aiterm` directly from the build
 directory.
@@ -663,8 +709,9 @@ serialized JSON payload size for troubleshooting provider limits.
 
 # MariaDB Database
 
-aiterm uses the MariaDB/MySQL C client and keeps **one** global
-connection (guarded by a mutex) shared by all subsystems.
+AITerm uses the MariaDB/MySQL C client. The main application connection
+is mutex-protected; Host Analysis has its own dedicated database worker,
+queue and connection.
 
 ## What the application creates
 
@@ -685,8 +732,9 @@ At startup, on a background thread, aiterm:
 
 ## Tables used by the code
 
-The C source contains **no** `CREATE TABLE` statements. All tables must be
-created by the SQL scripts:
+The core application uses the bundled SQL scripts and prerequisite tables.
+The dedicated Host DB worker initializes its own Host Analysis tables
+with idempotent DDL in `host_db.c`:
 
 | Table                | Used for                                           |
 |----------------------|----------------------------------------------------|
@@ -696,13 +744,18 @@ created by the SQL scripts:
 | `noise_filters`      | Noise filter patterns                              |
 | `command_policy`     | Auto-execute policies (`command_name`, `policy_type`, `risk_level`) |
 | `relevance_triggers` | Relevance trigger data                             |
+| `host_analysis_hosts` | Host inventory, SSH scheduling and collection statistics |
+| `host_analysis_latest` | Latest successful SSH Linux observations |
+| `host_analysis_history` | Historical SSH collection results |
+| `host_analysis_observation_latest` | Latest successful local, systemd, SNMP and analyzer observations |
+| `host_analysis_observation_history` | Historical observation payloads and outcomes |
 
 `aiterm_history` rows include at least: role, content, tee flag
 (`is_tee`), session UUID, sequence id, and a creation timestamp. Roles
 used include `user`, `assistant`, `terminal`, `snmp`, and `tab` (a
 tab-report note saved with `is_tee = 1`; `role` is `VARCHAR(20)`).
 
-> **Important:** `db/` ships scripts `001`-`007`. They create and migrate
+> **Important:** `db/` ships scripts `001`-`008` (008 documents the Host DB worker initialization). They create and migrate
 > `aiterm_history`, `relevance_triggers`, and `command_policy`, add the
 > toggle columns to `sessions`, and index `aiterm_history`. They do **not**
 > create `sessions` itself (nor the columns `uuid`, `description`,
@@ -858,7 +911,7 @@ Copy Terminal, Paste Terminal
 
 ## Managers
 Session Manager, History Manager, Noise Filter Manager, Policy Manager,
-SNMP Manager, AI Provider Manager
+SNMP Manager, AI Provider Manager, Host Analysis Manager
 
 ## Tools
 Flush Tee Buffer, Open api keys window, Preferences
@@ -906,6 +959,7 @@ registry as the AI input line.
 | SNMP Ticker                                  | Scrolling SNMP display                               |
 | AI retry                                     | Automatic retry on failure                           |
 | Session config                               | Load saved settings per session                      |
+| Toggle Host Analysis                         | Suspend/resume host collection, analysis and reporting |
 
 `/auto all on|off|status` toggles Tee, Auto Reply, and Auto Execute
 together. It exists as a command; the Toggles menu has no separate
@@ -928,7 +982,10 @@ After the configured period without user activity, aiterm:
     (the state is restored before the final database sync at exit).
 
 When activity resumes, the prior toggle states are restored and the
-ticker timer is recreated if it had been on.
+ticker timer is recreated if it had been on. Host Analysis also saves and
+restores its previous enabled state. Its collector, analyzer, scheduled
+SSH work and automatic reporting are suspended while idle; standalone
+SNMP polling remains independent. In-flight work may finish.
 
 ## Configure the timeout
 
@@ -1100,6 +1157,10 @@ delete, toggle active state, refresh, multi-row selection, column sorting,
 and poll-delay adjustment. Each target has an ID, label, IP address,
 community, OID string, last value, and active state.
 
+Edit requires exactly one selected row. Delete accepts one or more rows
+and prompts for confirmation before removing them; Cancel is the default.
+Toggle Active supports multiple selected rows.
+
 ## Poll interval
 
 The GUI slider covers roughly 10 to 3600 seconds.
@@ -1131,6 +1192,164 @@ already running.
 
 SNMP polling and sending SNMP to the AI are separate functions; both must
 be on (with at least one active target) for SNMP data to reach the AI.
+
+------------------------------------------------------------------------
+
+# Host Analysis and Historical Trends
+
+Open **Managers → Host Analysis Manager** to inspect host snapshots,
+filter by hostname or collector source, test SSH connectivity, manage
+opt-in remote collection, and access report controls.
+
+## Collection and local analysis
+
+- Local Linux collection and import of existing SNMP samples: every 300
+  seconds by default. SNMP OID samples are not equivalent to host counts.
+- Local analyzer: every 600 seconds by default. Detects changes such as
+  resource pressure, reboot, kernel changes, failed services, SSH
+  collection failures/recoveries and SNMP interface changes.
+- Remote Linux collection: explicitly opt in to scheduled hosts. OpenSSH
+  uses the local user's key/config authentication; interactive prompts are
+  disabled and remote host keys must already be trusted.
+- Historical storage: successful observations retained for 30 days and
+  failures for 90 days, with bounded cleanup batches. Latest successful
+  observations are retained separately; failed attempts do not replace them.
+
+Local commands in the AI input pane (no AI provider call):
+
+```text
+/hosts status
+/hosts on
+/hosts off
+/hosts toggle
+/hosts refresh
+/hosts dump
+/hosts dump source:ssh xen*
+/hosts dump source:snmp
+/hosts ssh test xen.example.net
+/hosts ssh collect xen.example.net
+/hosts ssh schedule add xen.example.net
+/hosts ssh schedule list
+/hosts ssh schedule remove xen.example.net
+/hosts db status
+/hosts db cleanup
+/hosts history xen.example.net 24
+/hosts analyzer status
+/hosts analyzer run
+/hosts analyzer start
+/hosts analyzer stop
+/hosts events xen*
+/hosts events clear
+```
+
+Use hostnames configured in your own environment. Dump source filters are
+`local`, `snmp`, `ssh`, `systemd` and `database`. Clearing analyzer events
+clears the in-memory buffer, not the database history.
+
+## Historical resource trends
+
+```text
+/hosts trends
+/hosts trends xen*
+/hosts trends xen* 1h
+/hosts trends xen* 6h
+/hosts trends xen* 24h
+/hosts trends xen* 7d
+/hosts trends * 30d
+```
+
+The default is 24 hours. Results are delivered asynchronously to the AI
+pane, with no AI API request. Local and SSH series remain separate.
+
+| Metric | Pressure threshold | Statistics |
+|---|---:|---|
+| Load average | 2.0 | Min, max, mean, latest, pressure runs |
+| Memory utilization | 90% | Min, max, mean, latest, pressure runs |
+| Root disk utilization | 90% | Statistics, growth and capacity projections |
+| Swap utilization | 50% | Min, max, mean, latest, pressure runs |
+
+Results also include valid sample counts, time span, latest sample age and
+maximum gap. Averages are sample-weighted; gaps over 15 minutes break a
+pressure run. Thresholds are fixed for this release and load is not
+CPU-normalized. Zero swap capacity is omitted. Disk projections require
+at least three samples spanning 24 hours and a positive slope above 0.01
+percentage points per day. Projections are estimates, not guarantees.
+Host glob filtering precedes the 200,000-row historical query cap.
+
+## Read-only AI host reporting
+
+The reporting engine can send periodic summaries and significant-event
+reports to the selected provider. It uses a dedicated read-only response
+path that does not invoke Auto Execute, even if Auto Execute is enabled
+for interactive requests. Manual reports are also available.
+
+```text
+/hosts report status
+/hosts report now
+/hosts analyze xen*
+/hosts report on
+/hosts report off
+/hosts report periodic on
+/hosts report events off
+/hosts report interval 30
+/save config
+```
+
+`/hosts report off` disables both automatic modes, not manual analysis
+or local data collection. `/hosts off` suspends the Host Analysis subsystem.
+The Host Analysis Manager offers Report Settings, Report Status,
+Analyze Selected and Analyze All. Report intervals are 1–1440 minutes.
+
+Default configuration:
+
+```ini
+host_analysis_enabled=1
+host_report_periodic=1
+host_report_events=1
+host_report_interval_minutes=60
+```
+
+**Privacy and costs:** automatic and manual AI reports can send hostnames,
+telemetry and service information to the configured AI provider and consume
+API tokens. Disable automatic reporting if you want local-only monitoring;
+raw SNMP-to-AI forwarding and Tee/Auto Reply are separate controls. Local
+historical queries and the analyzer do not require AI requests.
+
+## Host subsystem architecture
+
+```text
+Local Linux / systemd / SNMP / opt-in SSH
+                  |
+             Host Analysis
+                  |
+          Dedicated Host DB worker
+                  |
+          MariaDB historical data
+                  |
+              Host Trends ---> /hosts trends
+
+Host Analysis ---> Local analyzer ---> Events
+       |                                 |
+       +------> Host Report <------------+
+                     |
+             Read-only AI response
+```
+
+`appcontext.h` defines host subsystem types and shared ownership:
+
+| Context | Responsibility |
+|---|---|
+| `app->host_analysis` | Host inventory, SNMP observations, collector lifecycle |
+| `app->host_analysis.analyzer` | Baselines, events, analyzer thread and interval |
+| `app->host_analysis.ssh_schedule` | Opt-in host schedule and timer |
+| `app->hostdb` | Database worker, queue and connection |
+| `app->host_report` | Reporting settings, scheduler and counters |
+| `app->manager.host_analysis` | Host Analysis Manager window state |
+
+Historical trend points and series are structured timestamped numerical
+data, independent of GTK rendering. Future Cairo charts and historical
+AI reporting will reuse this foundation. Jobs and snapshots retain their
+independent allocation and existing ownership rules.
 
 ------------------------------------------------------------------------
 
@@ -1411,6 +1630,12 @@ policy delete <command>
 /snmp ticker on|off|status
 ```
 
+## Host Analysis
+
+See [Host Analysis and Historical Trends](#host-analysis-and-historical-trends)
+for collection, inventory, SSH scheduling, historical queries, analyzer
+and read-only reporting commands. Use `/help` for the runtime registry.
+
 ## AI retry
 
 ``` text
@@ -1568,6 +1793,17 @@ idle_timeout_minutes=10
 
 ------------------------------------------------------------------------
 
+## Host Analysis and reports
+
+```ini
+host_analysis_enabled=1
+host_report_periodic=1
+host_report_events=1
+host_report_interval_minutes=60
+```
+
+------------------------------------------------------------------------
+
 # Troubleshooting
 
 ## `pkg-config` cannot find GTK / VTE
@@ -1659,7 +1895,9 @@ default). With `--debug`, look for `aiterm IDLE` messages.
 -   Written in C with GTK 3, GLib, POSIX threads, libcurl, and json-c.
 -   UI updates are scheduled back onto the GTK main thread; AI and SQL
     work runs on worker threads.
--   One global MariaDB connection, protected by a mutex.
+-   A mutex-protected main MariaDB connection and a separate Host DB worker.
+-   Centralized `AppContext` types in `appcontext.h`; host modules expose
+    their APIs through separate headers and retain their own implementation.
 -   Provider selection is centralized so Tee, SNMP, and the AI worker do
     not each need provider-specific dispatch.
 -   The idle subsystem changes runtime booleans directly (not through the
@@ -1680,7 +1918,8 @@ default). With `--debug`, look for `aiterm IDLE` messages.
 | File                                         | Purpose                                         |
 |----------------------------------------------|-------------------------------------------------|
 | `main.c` / `main.h`                          | Startup, shutdown, version string               |
-| `gui.c` / `gui.h`                            | Main GTK window, tabs, `AppContext` definitions |
+| `gui.c` / `gui.h`                            | Main GTK window and tabs                        |
+| `appcontext.h`                              | Shared types and application/subsystem contexts |
 | `terminal.c` / `terminal.h`                  | VTE setup, per-tab Tee capture and timers       |
 | `menu.c` / `menu.h`                          | Menu bar, preferences, file dialogs             |
 | `toggles.c` / `toggles.h`                    | Toggle routing                                  |
@@ -1703,6 +1942,14 @@ default). With `--debug`, look for `aiterm IDLE` messages.
 | `policy_manager_gui.c` / `.h`                | Policy Manager                                  |
 | `snmp_manager.c` / `.h`                      | SNMP engine                                     |
 | `snmp_manager_gui.c` / `.h`                  | SNMP Target Manager                             |
+| `host_analysis.c` / `.h`                    | Host inventory, local collection and SNMP import |
+| `host_analysis_gui.c` / `.h`                | Host Analysis Manager                           |
+| `host_ssh.c` / `.h`                         | Asynchronous OpenSSH transport                  |
+| `host_linux_remote.c` / `.h`                | Remote Linux collection and scheduling          |
+| `host_db.c` / `.h`                          | Host persistence, retention and historical queries |
+| `host_analyzer.c` / `.h`                    | Local change detection and event buffer         |
+| `host_trends.c` / `.h`                      | Historical numerical series and resource statistics |
+| `host_report.c` / `.h`                      | Read-only AI reporting scheduler                |
 | `session_manager.c` / `.h`                   | Session persistence                             |
 | `session_manager_gui.c` / `.h`               | Session Manager                                 |
 | `history_manager_gui.c` / `.h`               | History Manager                                 |
@@ -1778,14 +2025,19 @@ workflow.
 This README documents the source as it exists rather than claiming
 functionality that is not present.
 
-## No bundled schema
+## Core schema prerequisites
 
-The C code has no `CREATE TABLE` statements; schema comes from `db/*.sql`.
-That directory does not yet create `sessions`, `snmp_targets`, or
-`noise_filters` -- see the Important note under "Tables used by the code".
-Older README
-text that said the application creates these tables, or that referred to
-`schema.sql`, is obsolete.
+The bundled SQL scripts do not create `sessions`, `snmp_targets`, or
+`noise_filters`; these must already exist. The dedicated Host DB worker
+initializes its own tables. See [MariaDB Database](#mariadb-database).
+
+## Host Analysis limitations
+
+Historical trends currently cover local and SSH resource observations;
+SNMP counter rate analysis, historical trend context in AI reports and
+native charts are future milestones. Runtime analyzer baselines and report
+cursors are not persistent across restarts. Pressure thresholds are fixed,
+and disk projections depend on sample coverage and observed growth.
 
 ## Per-tab settings are not wired
 
@@ -1956,7 +2208,7 @@ See `LICENSE` for the license applicable to this project.
 
 ## Project Status
 
-This README documents the **0.9.13-epsilon-fix1** source tree. The source tree is the authoritative reference for behavior when this document and older historical notes disagree.
+This README documents the **0.9.15-alpha-1c** source tree including the SNMP Manager hotfix. The source tree is the authoritative reference for behavior when this document and older historical notes disagree.
 
 Project author: Peter Talbott. Source: <https://github.com/pet350/aiterm>
 
@@ -2008,81 +2260,23 @@ make install-man PREFIX=/usr MANDIR=/usr/share/man DESTDIR=/tmp/aiterm-stage
 Remove the installed binary, SQL files, and man pages with `sudo make uninstall`
 using the same `PREFIX`, `DATADIR`, and `MANDIR` values used for installation.
 
-## 0.9.13-omega-3: Host-analysis foundation
 
-This update begins the additive host-analysis subsystem. It introduces a background local-host collector that records hostname and OS details, load average, memory and swap usage, root filesystem capacity, uptime, and collection timestamp into the existing `HostAnalysisContext`. The collector has explicit initialization, start, stop, and shutdown lifecycle functions.
+# Development Roadmap
 
-The existing SNMP manager and its polling lifecycle remain unchanged and independent. This release does not yet merge SNMP observations into host-analysis records or add a host-analysis UI; those are future incremental steps.
+The following milestones are planned, not implemented in alpha-1c.
 
-### Host Analysis: incremental snapshot API (omega-4)
+| Release | Focus |
+|---|---|
+| 0.9.15-alpha-1d | Historical SNMP counter rates, resets and rollovers |
+| 0.9.15-alpha-1e | Historical intelligence in AI host reports |
+| 0.9.15-alpha-1f | Native GTK3/Cairo graphical trends |
+| 0.9.15-alpha-2a/b | Host roles, service criticality and maintenance awareness |
+| 0.9.15-alpha-3a | Cross-host event correlation |
+| 0.9.15-alpha-4a | Independent SNMP-to-AI forwarding controls |
+| 0.9.15-alpha-5a | Persistent reporting baselines and acknowledgements |
+| 0.9.15-alpha-6a | Infrastructure health dashboard |
 
-`host_analysis_get_host(app, index, &details)` returns a mutex-protected copy
-of a collected record. `host_analysis_format_host(&details)` produces a
-`g_free()`-owned, plain-text diagnostic summary for eventual AI context use.
-No existing provider, SNMP, session manager, or GUI behavior is changed.
-These APIs are intentionally opt-in and are not yet wired into AI prompts.
-
-### Host Analysis dump (0.9.13-omega-5)
-`/hosts dump` prints a read-only snapshot of all collected hosts in the AI pane. It does not trigger polling or contact an AI provider. Local metrics not yet collected are labeled accordingly.
-
-### 0.9.14-alpha-2
-Implemented `/hosts status` in the local command registry. It reports the current host inventory and existing SNMP target/sample counts, and explicitly identifies that SNMP-to-host import is not yet implemented in this source baseline. No SNMP polling behavior changed.
-
-## Delta-3 SSH transport foundation (test candidate)
-
-New `host_ssh.c` and `host_ssh.h` implement `host_ssh_execute()` and
-`host_ssh_result_clear()` using OpenSSH and GLib's GSubprocess.
-
-This is a **transport API only**. No remote collectors, profile manager UI,
-or automatic SSH scheduling have been enabled. The caller must execute the
-transport from a background worker and must free result allocations with
-`host_ssh_result_clear()`. An OpenSSH configuration alias can be supplied
-in `HostSSHProfile.hostname`; empty username and port defer to ssh config.
-Host-key verification follows the user's existing OpenSSH configuration.
-Password authentication and interactive prompts are not supported.
-
-A nonzero remote exit status is reported as failure while preserving stdout,
-stderr, and exit status. A deadline force-terminates the SSH child. This
-transport is intentionally not yet wired to host record mutation.
-
-### Next validation
-
-Build with `make clean && make` on the OpenSUSE host. Once compiled, the
-transport can be exercised from a dedicated worker-based harness before
-connecting it to the remote Linux collectors in Delta-4.
-
-## Delta-4 remote Linux collection (test candidate)
-
-New command: `/hosts ssh collect xen.gigaware.lan` (or any SSH-configured hostname).
-Uses the Delta-3 asynchronous OpenSSH transport to read uname, /proc/uptime,
-/proc/loadavg, /proc/meminfo and df for /. Results are stored in distinct
-remote fields in the shared mutex-protected Host Analysis record, alongside
-existing SNMP and local data. The Host Analysis Manager shows remote telemetry
-via its existing detail formatter; use Refresh Display after completion.
-
-Requires noninteractive OpenSSH authentication and remote Linux tools (awk,
-df, uname). SSH host key checking remains strict. No periodic remote polling
-or credential storage is added. Failures preserve previous good measurements
-and report an error. This build has not been compiled or runtime tested here.
-# AITerm 0.9.14-zeta-4b
-
-Based on the tested zeta-4a source archive. Adds read-only individual host selection and filtering. No database schema, collection schedule, or AI provider changes.
-
-## Commands
-
-- `/hosts dump` — all hosts, as before.
-- `/hosts dump xen.gigaware.lan` — exact hostname (case insensitive).
-- `/hosts dump *.gigaware.lan` — glob matching (`*` and `?`).
-- `/hosts dump source:snmp` — hosts with SNMP membership.
-- `/hosts dump source:ssh xen*` — combine source and hostname filters.
-- Sources: local, snmp, ssh, systemd, database. Source filters select hosts, not individual fields; all observations for matching hosts remain visible.
-
-The shared formatter snapshots host records and SNMP observations under the existing mutex, then filters outside the lock. Original host indexes are retained for SNMP association. Remote SSH details are included in dumps. No polling or provider requests are triggered.
-
-The Host Analysis Manager has a hostname search (substring/glob) and source dropdown. Existing selection is retained when still visible; otherwise the first visible host is selected, or details are cleared if no match. Filtering does not change schedules or stored data.
-
-## Smoke tests
-
-Build with `make clean && make`. Check version, run the commands above, test an unknown hostname and invalid source, compare SNMP OIDs with unfiltered dump, and verify GUI filters and selection after refresh. Confirm `/hosts db status` and history still work. No automatic AI reporting or change detection is introduced.
-
-Full build and runtime tests were not possible in the packaging environment (development dependencies unavailable).
+The project aims to keep the terminal fully usable as a normal terminal,
+with modular infrastructure collection and analysis alongside optional
+AI assistance. Historical calculations should remain useful even when
+an AI provider is unavailable.

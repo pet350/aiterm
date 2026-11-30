@@ -11,22 +11,6 @@
 
 #include "appcontext.h"
 
-// host analyzer data structures
-typedef struct {
-    time_t at;
-    double value;
-    gboolean alarm;
-    char *text;
-} Baseline;
-
-typedef struct {
-    time_t at;
-    guint64 sequence;
-    char *host;
-    char *metric;
-    char *message;
-} Event;
-
 // Function Prototypes
 gboolean host_analyzer_start(AppContext *app);
 gboolean host_analyzer_run(AppContext *app);

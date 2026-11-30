@@ -12,32 +12,6 @@
 #include <glib.h>
 #include "appcontext.h"
 
-typedef struct {
-    gint64 timestamp;
-    double value; 
-} HostTrendPoint;
-
-typedef struct { 
-    gchar *host;
-    gchar *collector;
-    gchar *metric;
-    GArray *points; 
-} HostTrendSeries;
-
-typedef struct { 
-    guint count; 
-    double minimum;
-    double maximum;
-    double average;
-    gint64 first;
-    gint64 last;
-    double latest;
-    gint64 max_gap;
-    double slope_per_day;
-    gint64 longest_pressure;
-    guint pressure_samples; 
-} HostTrendStats;
-
 // Function Prototypes
 HostTrendSeries *host_trend_series_new(const char *, const char *, const char *);
 

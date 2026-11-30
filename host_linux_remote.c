@@ -23,8 +23,6 @@
 #include "utils.h"
 #include "update.h"
 
-typedef struct { gchar *hostname; gboolean quiet; } RemoteJob;
-
 /* Epsilon-1a: printf %.0f avoids awk scientific notation for byte counts.
  * Output is deliberately machine-readable and the command contains no user input.
  * Requires a POSIX shell, awk, df, uname and Linux /proc files. */
@@ -82,7 +80,7 @@ static gboolean parse_sample(const char *output, HostDetails *h)
 }
 static void finished(AppContext *app, const HostSSHResult *result, gpointer data)
 {
-    RemoteJob *job = data;
+    HostRemoteJob *job = data;
     HostDetails sample = {0};
     gboolean ok = result->success && parse_sample(result->stdout_text, &sample);
     HostAnalysisContext *ctx = &app->host_analysis;
@@ -200,7 +198,7 @@ static gboolean collect_impl(AppContext *app, const char *hostname, gboolean qui
     g_strlcpy(profile.hostname, hostname, sizeof(profile.hostname));
     profile.auth_method = HOST_SSH_CONFIG;
     profile.enabled = TRUE;
-    RemoteJob *job = g_new0(RemoteJob, 1);
+    HostRemoteJob *job = g_new0(HostRemoteJob, 1);
     job->hostname = g_strdup(hostname);
     job->quiet = quiet;
     if (!host_ssh_execute_async(app, &profile, remote_command, host_ssh_adaptive_timeout(app, hostname, FALSE), finished, job, error)) {

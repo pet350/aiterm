@@ -16,43 +16,6 @@
 
 #include "appcontext.h"
 
-typedef enum {
-    DB_RESTORE,
-    DB_SCHEDULE,
-    DB_TIMING,
-    DB_SAMPLE,
-    DB_COLLECTION,
-    DB_HISTORY_QUERY,
-    DB_CLEANUP,
-    DB_OBSERVATION,
-    DB_TRENDS_QUERY,
-    DB_QUIT
-} HostJobType;
-
-typedef struct {
-    HostJobType type;
-    HostDetails host;
-    gboolean enabled;
-    gboolean success;
-    guint duration_ms;
-    char error_message[256];
-    char collector[24];
-    char metric[192];
-    gchar *payload;
-    time_t sampled_at;
-    guint hours;
-    guint limit;
-    void (*report_callback)(AppContext *, const char *, gpointer);
-    gpointer callback_data;
-} HostDBJob;
-
-typedef struct {
-    AppContext *app;
-    GPtrArray *hosts;
-    GPtrArray *timings;
-    GPtrArray *snapshots; /* saved SSH samples, owned by restore result */
-} RestoreResult;
-
 // Function prototypes
 gboolean host_db_init(AppContext *app);
 void host_db_shutdown(AppContext *app);
@@ -68,7 +31,6 @@ void host_db_save_collection_result(AppContext *app, const HostDetails *host,
                                     const char *error_message);
 
 /* Query results are returned on the GTK main context. */
-typedef void (*HostDBReportCallback)(AppContext *, const char *, gpointer);
 void host_db_query_history(AppContext *app, const char *hostname, guint hours,
                            guint limit, HostDBReportCallback callback, gpointer data);
 void host_db_query_trends(AppContext *,const char *,guint,HostDBReportCallback,gpointer);
