@@ -23,6 +23,21 @@ Inspect history, clear the AI pane, or display AI directives.
 .TP
 .B /exit
 Exit the application.
+.SH FILE ANALYSIS
+The Upload button, File > Analyze File, or /upload file opens a file chooser and starts a dedicated background worker for
+nonempty UTF-8 text files up to 1 MiB, subject to provider context and pass limits.
+Other AI submissions remain serialized; terminal operations and local commands
+remain available. File analysis is read-only and isolated from session history.
+.TP
+.B /upload file
+Open the nonmodal file chooser.
+.TP
+.B /upload status
+Display the current file and completed/planned analysis passes.
+.TP
+.B /upload cancel
+Request cooperative cancellation during reads, provider transfers, retry waits or
+between chunks. Already submitted requests may still incur provider charges.
 .SH TOGGLES
 Most toggles accept on, off, or status:
 .PP
@@ -156,14 +171,23 @@ inverts the configured runtime state.
 shows the effective state. Existing snapshots and events remain readable.
 Idle suspension restores the previous state on activity.
 .TP
+.B /hosts correlate [hostname/glob]
+Display local cross-host correlation candidates from the last 60 minutes of
+buffered adverse observations. Requires at least two distinct host names in
+one 15-minute observation window. One candidate per symptom family (connectivity,
+memory, disk, swap, possible reboot). Maintenance-suppressed events are excluded.
+The optional pattern matches at least one participating host; related peers may
+be outside the pattern. Temporal association is not proven causation or proof
+of a current outage. No AI call or database query is made.
+.TP
 .B /hosts analyze [hostname/glob]
-Queue a read-only AI report for matching hosts (all hosts by default).
+Queue a read-only AI report for matching hosts (all hosts by default). Includes current observations, seven days of resource history and 24 hours of SNMP counter history when available. History queries are asynchronous; after a 45-second preparation deadline, incomplete history is identified and the report can proceed. Historical evidence and relevant cross-host candidates are sent to the selected AI provider within the report budget; candidate peers may be outside the requested scope.
 .TP
 .B /hosts report status
-Show reporting state, pending event sequences and request counters.
+Show reporting state, historical preparation state, history preparation timeouts, pending event sequences and request counters.
 .TP
 .B /hosts report now
-Queue an immediate full-inventory AI report.
+Queue a full-inventory AI report, including historical summaries; submission waits for preparation and provider availability.
 Automatic reports are suspended by the Host Analysis toggle and idle manager.
 .TP
 .B /hosts report on|off
@@ -177,7 +201,81 @@ Control significant-event reports independently. Buffered events remain pending 
 .TP
 .B /hosts report interval MINUTES
 Set periodic interval (1 to 1440 minutes); use /save config to persist settings.
+.SH HOST POLICIES
+.TP
+.B /hosts policy list
+List explicitly configured per-host roles and availability expectations.
+.TP
+.B /hosts policy show HOST
+Show a host's policy, availability interpretation and source timestamps. Missing
+or stale evidence is unknown, not a confirmed outage.
+.TP
+.B /hosts policy set HOST ROLE EXPECTATION
+Set an exact hostname policy. Roles: unspecified, server, workstation, router,
+switch, firewall, hypervisor, storage, domain-controller, access-point, printer,
+other. Expectations: unspecified, always, intermittent, unmanaged. Saved under
+$XDG_CONFIG_HOME/aiterm/host-policies.ini (default ~/.config/aiterm/host-policies.ini).
+.TP
+.B /hosts policy remove HOST
+Remove an explicit policy and return to unspecified defaults. Telemetry and
+history are not deleted. Policies are also editable through the Host Analysis
+Manager. No collector or automatic reporting behavior is disabled by a policy.
+.SH SERVICE CRITICALITY AND MAINTENANCE
+.TP
+.B /hosts service list [HOST]
+List exact per-host service rules. Unconfigured units default to normal.
+.TP
+.B /hosts service set HOST UNIT LEVEL
+Set critical, high, normal, low or ignored for an exact .service unit.
+Low and ignored events remain in history but do not trigger automatic event
+reports. Only local systemd failed-unit evidence is collected in this release.
+.TP
+.B /hosts service remove HOST UNIT
+Restore normal default criticality for the unit.
+.TP
+.B /hosts maintenance list
+List active, scheduled and expired maintenance windows in UTC.
+.TP
+.B /hosts maintenance show HOST
+Show the window for one host.
+.TP
+.B /hosts maintenance start HOST MINUTES [REASON]
+Start a window immediately (1 to 43200 minutes); quote a multiword reason.
+.TP
+.B /hosts maintenance schedule HOST START_UTC END_UTC [REASON]
+Schedule a window using YYYY-MM-DDTHH:MM:SSZ timestamps. End must be future;
+maximum duration 30 days. A new window replaces any existing one for that host.
+.TP
+.B /hosts maintenance clear HOST
+Remove the window. Service failures still observed after suppression ends can
+trigger new events. Maintenance suppresses new event-triggered reports but
+never stops collection or persistence; manual and periodic reports continue.
+Already queued/in-flight events are not retroactively suppressed. Both service
+and maintenance rules are editable in the Host Analysis Manager.
 .SH HISTORICAL TRENDS
+.TP
+.B /hosts charts [hostname/glob]
+Open the native GTK3/Cairo Host Trends Manager. Select resources or SNMP counters and a time window, then Load / Refresh to query history asynchronously. Individual host mode retains the original series selector and includes historical uptime (days). Compare hosts: history overlays a common metric on shared axes; Compare hosts: latest values displays horizontal bars for the most recent stored observation within the window. Toggle hosts in the color-coded legend and move over the plot for source and sample time. Comparison selects the freshest valid source for each exact hostname (local on ties); SNMP comparison uses exact OIDs, not verified interface equivalence. Stale latest values (older than 15 minutes at query time) are marked. Resource gaps over 15 minutes are not joined; SNMP rates are independent intervals with estimated rollovers dashed. Counts and caps refer to returned history, not the complete inventory. No AI request is made. Also available from Managers and the Host Analysis Manager.
 .TP
 .B /hosts trends [hostname/glob] [1h|6h|24h|7d|30d]
 Show local and SSH load, memory, swap and disk statistics. Default window is 24 hours. Failed and invalid samples are excluded. The newest 200000 matching rows are considered; a cap warning indicates incomplete coverage. Pressure runs break at gaps over 15 minutes. Disk projections are rough linear extrapolations. No AI request is made.
+
+.TP
+.B /hosts trends snmp [hostname/glob] [1h|6h|24h|7d|30d]
+Show historical Counter32 and Counter64 rates in raw increments per second.
+Uses exact unsigned values and actual sample timestamps. Includes estimated
+near-boundary rollovers, reset/discontinuity candidates, gap and freshness
+counts, and time-weighted average rates. Untyped values and gauges are omitted.
+Gaps over 15 minutes break rate intervals. Multiple wraps and resets cannot be
+reliably distinguished from counter values alone. Newest 200000 matching rows,
+up to 256 counter series displayed. No AI request is made.
+
+.SH HOST DATABASE RECOVERY
+.TP
+.B /hosts db status
+Show last known connection state, restoration, pending/deferred jobs, failures,
+rejections, reconnect counters, uncertain SSH commits and last database error.
+The dedicated worker reconnects with 5 to 60 second backoff. Up to 1024 jobs
+may be outstanding; new jobs are rejected at the limit. Deferred writes are
+held only in memory and are lost on shutdown if the database is unavailable.
+History and trend requests fail explicitly when disconnected.
