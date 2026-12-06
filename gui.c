@@ -981,22 +981,27 @@ gboolean update_snmp_ticker_scroll(gpointer user_data) {
     if (!app->sys.snmp_ticker_enabled) {
         // Set a static "disabled" message
         const char *disabled_text = "SNMP: Ticker Disabled";
-        
+        char *new_text = g_strdup(disabled_text);
+
         // Update payload to show disabled message
-        g_free(app->gui.snmp_ticker_text);
-        app->gui.snmp_ticker_text = g_strdup(disabled_text);
-        
+        g_clear_pointer(&app->gui.snmp_ticker_text, g_free);
+        app->gui.snmp_ticker_text = new_text;
+
         // Convert to UCS-4 for drawing
-        g_free(app->gui.snmp_ticker_chars);
-        app->gui.snmp_ticker_chars = g_utf8_to_ucs4_fast(
-            app->gui.snmp_ticker_text, -1, &app->gui.snmp_ticker_len);
-        
+        g_clear_pointer(&app->gui.snmp_ticker_chars, g_free);
+        if (app->gui.snmp_ticker_text) {
+            app->gui.snmp_ticker_chars = g_utf8_to_ucs4_fast(
+                app->gui.snmp_ticker_text, -1, &app->gui.snmp_ticker_len);
+        } else {
+            app->gui.snmp_ticker_len = 0;
+        }
+
         app->gui.snmp_ticker_offset = 0;
         app->aiterm_runtime.ticker_completed = TRUE;
-        
+
         // Force redraw with disabled message
         gtk_widget_queue_draw(app->gui.snmp_ticker_label);
-        
+
         // Return TRUE to keep timer running, but show disabled state
         return TRUE;
     }
