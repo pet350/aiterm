@@ -1100,8 +1100,8 @@ void update_snmp_ticker_payload(AppContext *app, const char *payload_summary) {
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sSNMP Ticker%s] %sPayload length=%s%zu%s chars=%s%zu%s\n",
                 lt_pl, nml, cy, nml, yl, 
-		red, strlen(app->gui.snmp_ticker_text), yl,
-                red, (size_t)g_utf8_strlen(app->gui.snmp_ticker_text, -1), nml);
+		red, (app->gui.snmp_ticker_text ? strlen(app->gui.snmp_ticker_text) : 0U), yl,
+                red, (size_t)app->gui.snmp_ticker_len, nml);
 
     g_free(lt_pl);
     g_free(cy);
