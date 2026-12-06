@@ -271,8 +271,8 @@ gboolean check_network_availability(AppContext *app) {
     freeifaddrs(app->net.ifaddr);
     char YES_VAL[32];
     char NO_VAL[30];
-    snprintf(YES_VAL, 32, "%sYes%s", app->ansi.green, app->ansi.normal);
-    snprintf(NO_VAL,  32, "%sNo%s", app->ansi.red, app->ansi.normal);
+    snprintf(YES_VAL, sizeof(YES_VAL), "%sYes%s", app->ansi.green, app->ansi.normal);
+    snprintf(NO_VAL,  sizeof(NO_VAL), "%sNo%s", app->ansi.red, app->ansi.normal);
     DEBUG_PRINT("[%s DEBUG %s]: [%sNetwork%s] %sIs Network Online%s [%s]\n", 
         app->ansi.lt_purple, app->ansi.normal, app->ansi.yellow, app->ansi.normal, 
         app->ansi.lt_purple, app->ansi.normal, found ? YES_VAL : NO_VAL);
