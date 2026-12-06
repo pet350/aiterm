@@ -380,14 +380,18 @@ void load_config(AppContext *app) {
 			app->ansi.cyan, app->gui.terminal_font, app->ansi.yellow, app->ansi.normal);
 	} else if (strstr(line, "ai_font=")) {
 		char *val = strchr(line, '=') + 1;
-		if (app->gui.ai_font) {
-			free(app->gui.ai_font);
+		char *new_ai_font = strdup(val);
+		if (new_ai_font) {
+			if (app->gui.ai_font) {
+				free(app->gui.ai_font);
+			}
+			app->gui.ai_font = new_ai_font;
+			DEBUG_PRINT("%s  AI font: [%s%s%s] %s\n", LOADED_PREFIX(app),
+				app->ansi.cyan, app->gui.ai_font, app->ansi.yellow, app->ansi.normal);
+		} else {
+			DEBUG_PRINT("%s  AI font: [allocation failed]%s\n", LOADED_PREFIX(app),
+				app->ansi.normal);
 		}
-		app->gui.ai_font = strdup(val);
-                char *ai_font_val = g_malloc(128);
-                snprintf(ai_font_val, 128, "%s%s%s", app->ansi.cyan, app->gui.ai_font, app->ansi.yellow);
-		DEBUG_PRINT("%s  AI font: [%s] %s\n", LOADED_PREFIX(app),
-			ai_font_val, app->ansi.normal);
 	} else if (strstr(line, "tee_enabled=")) {
 		app->sys.tee_enabled = atoi(strchr(line, '=') + 1);
 		char *tee_val = app->sys.tee_enabled ? ON_VAL(app) : OFF_VAL(app);
