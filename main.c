@@ -1,4 +1,5 @@
 #include "host_db.h"
+#include "file_upload.h"
 // Main program file for aiterm	project
 // The terminal emulator with AI assistance
 // By: Peter Talbott
@@ -35,6 +36,7 @@
 #include "snmp_manager.h"
 #include "host_analysis.h"
 #include "host_report.h"
+#include "host_trends_gui.h"
 #include "menu.h"
 
 AppContext *global_app = NULL;
@@ -269,6 +271,9 @@ int main(int argc, char *argv[]) {
         app->ansi.lt_purple, app->ansi.normal, app->ansi.yellow, app->ansi.normal,
         app->ansi.lt_purple, app->ansi.normal);
 
+    file_upload_close_chooser(app);
+    file_upload_shutdown(app);
+    host_trends_manager_shutdown(app);
     host_report_shutdown(app);
     auto_chunk_shutdown(app);
 

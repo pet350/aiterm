@@ -29,11 +29,13 @@
 #include "policy_manager_gui.h"
 #include "session_manager_gui.h"
 #include "host_analysis_gui.h"
+#include "host_trends_gui.h"
 #include "host_analysis.h"
 #include "provider_manager_gui.h"
 #include "print.h"
 #include "export.h"
 #include "provider_keys.h"
+#include "file_upload.h"
 
 // Memory clean up helper for signal hooks
 void free_menu_data(gpointer data, GClosure *closure) {
@@ -79,6 +81,11 @@ char* prompt_for_argument(GtkWindow *parent, char *action_title, char *placehold
 }
 
 // --- Menu Callbacks ---
+
+static void on_menu_upload_activate(GtkMenuItem *item, gpointer data) {
+    (void)item;
+    file_upload_show_chooser((AppContext *)data);
+}
 
 void on_print_activate(GtkMenuItem *item, gpointer user_data) {
     AppContext *app = (AppContext *)user_data;
@@ -705,6 +712,8 @@ GtkWidget* create_menu_bar(AppContext *app) {
     GtkWidget *file_menu = gtk_menu_new();
     GtkWidget *file_item = gtk_menu_item_new_with_label("File");
     GtkWidget *status_item = gtk_menu_item_new_with_label("System Status");
+    GtkWidget *upload_item = gtk_menu_item_new_with_label("Analyze File…");
+    g_signal_connect(upload_item, "activate", G_CALLBACK(on_menu_upload_activate), app);
     GtkWidget *clear_item = gtk_menu_item_new_with_label("Clear AI History");
     GtkWidget *print_item  = gtk_menu_item_new_with_label("Print…");
     GtkWidget *export_item = gtk_menu_item_new_with_label("Export Session…");
@@ -724,6 +733,7 @@ GtkWidget* create_menu_bar(AppContext *app) {
     GtkWidget *menu_item_noise   = gtk_menu_item_new_with_label("Noise Filter Manager");
     GtkWidget *menu_item_policy  = gtk_menu_item_new_with_label("Policy Manager");
     GtkWidget *menu_item_hosts   = gtk_menu_item_new_with_label("Host Analysis Manager");
+    GtkWidget *menu_item_trends  = gtk_menu_item_new_with_label("Host Trends Manager");
     GtkWidget *menu_item_snmp    = gtk_menu_item_new_with_label("SNMP Manager"); // Removed GtkWidget *
     GtkWidget *menu_item_provider = gtk_menu_item_new_with_label("AI Provider Manager");
 
@@ -909,6 +919,7 @@ GtkWidget* create_menu_bar(AppContext *app) {
     g_signal_connect(G_OBJECT(menu_item_noise), "activate", G_CALLBACK(on_menu_noise_filter_manager_activate), app);
     g_signal_connect(G_OBJECT(menu_item_policy), "activate", G_CALLBACK(on_menu_policy_manager_activate), app);
     g_signal_connect_swapped(menu_item_hosts, "activate", G_CALLBACK(host_analysis_manager_show), app);
+    g_signal_connect_swapped(menu_item_trends, "activate", G_CALLBACK(host_trends_manager_show), app);
     g_signal_connect(G_OBJECT(menu_item_snmp), "activate", G_CALLBACK(on_menu_snmp_manager_activate), app); // FIXED
     g_signal_connect(G_OBJECT(menu_item_provider), "activate", G_CALLBACK(on_menu_provider_manager_activate), app);
     g_signal_connect(session_item, "activate", G_CALLBACK(on_menu_session_manager), app);
@@ -929,6 +940,7 @@ GtkWidget* create_menu_bar(AppContext *app) {
     // Menu Assembly: Submenus
     gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), status_item);
     gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), gtk_separator_menu_item_new());
+    gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), upload_item);
     gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), clear_item);
     gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), print_item);
     gtk_menu_shell_append(GTK_MENU_SHELL(file_menu), export_item);
@@ -943,6 +955,7 @@ GtkWidget* create_menu_bar(AppContext *app) {
     gtk_menu_shell_append(GTK_MENU_SHELL(managers_menu), menu_item_policy);
     gtk_menu_shell_append(GTK_MENU_SHELL(managers_menu), menu_item_snmp);
     gtk_menu_shell_append(GTK_MENU_SHELL(managers_menu), menu_item_hosts);
+    gtk_menu_shell_append(GTK_MENU_SHELL(managers_menu), menu_item_trends);
     gtk_menu_shell_append(GTK_MENU_SHELL(managers_menu), menu_item_provider);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(tools_menu), tee_flush);

@@ -102,6 +102,10 @@ static void on_provider_combo_changed(GtkComboBox *combo, gpointer user_data) {
 
 static gboolean apply_provider(ProviderManagerDialog *dlg, gboolean save) {
     AppContext *app = dlg->app;
+    if (app->file_upload.job) {
+        gtk_label_set_text(GTK_LABEL(dlg->status_label), "Wait for file analysis or cancel it before changing/testing the provider.");
+        return FALSE;
+    }
     const char *name = gtk_entry_get_text(GTK_ENTRY(dlg->provider_name));
     const char *model = gtk_entry_get_text(GTK_ENTRY(dlg->model_entry));
     const char *base_url = gtk_entry_get_text(GTK_ENTRY(dlg->base_url_entry));

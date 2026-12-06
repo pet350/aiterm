@@ -6,6 +6,7 @@
 /* April, May 2026                              */
 
 #include "ratelimit.h"
+#include "file_upload.h"
 #include <unistd.h>
 #include <stdio.h>
 #include <pthread.h>
@@ -57,7 +58,7 @@ bool ratelimit_check(RateLimiter *rl) {
 
 void ratelimit_wait_if_needed(RateLimiter *rl) {
     // You can call this before making an API request
-    while (!ratelimit_check(rl)) {
-        sleep(1); // Wait 1 second and try checking again
+    while (!file_upload_cancelled() && !ratelimit_check(rl)) {
+        if (file_upload_worker_active()) g_usleep(100000); else sleep(1); // Wait 1 second and try checking again
     }
 }

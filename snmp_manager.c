@@ -98,7 +98,14 @@ gboolean snmp_load_targets_from_db(AppContext *app) {
     MYSQL_ROW row;
     int count = 0;
     while ((row = mysql_fetch_row(res)) && count < MAX_SNMP_HOSTS) {
-        app->SnmpMetric[count].id = row[0] ? atoi(row[0]) : 0;
+        int id = row[0] ? atoi(row[0]) : 0;
+        SnmpHost *slot = &app->SnmpMetric[count];
+        /* Never attach a cached sample to a different target after reload. */
+        if (slot->id != id || strcmp(slot->ip_address, row[2] ? row[2] : "") ||
+            strcmp(slot->community, row[3] ? row[3] : "") ||
+            strcmp(slot->oid_str, row[4] ? row[4] : ""))
+            memset(slot, 0, sizeof(*slot));
+        app->SnmpMetric[count].id = id;
         snprintf(app->SnmpMetric[count].label, sizeof(app->SnmpMetric[count].label), "%s", row[1] ? row[1] : "");
         snprintf(app->SnmpMetric[count].ip_address, sizeof(app->SnmpMetric[count].ip_address), "%s", row[2] ? row[2] : "");
         snprintf(app->SnmpMetric[count].community, sizeof(app->SnmpMetric[count].community), "%s", row[3] ? row[3] : "public");
@@ -107,6 +114,8 @@ gboolean snmp_load_targets_from_db(AppContext *app) {
         count++;
     }
 
+    for (guint i = (guint)count; i < app->SnmpContext.total_targets; i++)
+        memset(&app->SnmpMetric[i], 0, sizeof(SnmpHost));
     app->SnmpContext.total_targets = count;
 
     pthread_mutex_unlock(&app->SnmpContext.lock);
@@ -324,6 +333,7 @@ void snmp_poll_all_targets(AppContext *app) {
         char community[sizeof(app->SnmpMetric[i].community)];
         char oid_str[sizeof(app->SnmpMetric[i].oid_str)];
         gboolean is_active;
+        int target_id;
 
         pthread_mutex_lock(&app->SnmpContext.lock);
         if (i >= app->SnmpContext.total_targets) {
@@ -332,6 +342,7 @@ void snmp_poll_all_targets(AppContext *app) {
         }
 
         is_active = app->SnmpMetric[i].is_active;
+        target_id = app->SnmpMetric[i].id;
         snprintf(ip_address, sizeof(ip_address), "%s", app->SnmpMetric[i].ip_address);
         snprintf(community, sizeof(community), "%s", app->SnmpMetric[i].community);
         snprintf(oid_str, sizeof(oid_str), "%s", app->SnmpMetric[i].oid_str);
@@ -341,6 +352,8 @@ void snmp_poll_all_targets(AppContext *app) {
 
         char result[sizeof(app->SnmpMetric[i].last_value)];
         time_t updated = 0;
+        guint counter_bits = 0;
+        guint64 counter_value = 0;
         result[0] = '\0';
 
         netsnmp_session session, *ss = NULL;
@@ -378,7 +391,18 @@ void snmp_poll_all_targets(AppContext *app) {
                 if (status == STAT_SUCCESS && response && response->errstat == SNMP_ERR_NOERROR) {
                     for (netsnmp_variable_list *vars = response->variables; vars; vars = vars->next_variable) {
                         snprint_value(result, sizeof(result), vars->name, vars->name_length, vars);
-                        updated = time(NULL);
+                        if (vars->type != SNMP_NOSUCHOBJECT && vars->type != SNMP_NOSUCHINSTANCE &&
+                            vars->type != SNMP_ENDOFMIBVIEW && vars->type != ASN_NULL && result[0]) {
+                            updated = time(NULL);
+                            if (vars->type == ASN_COUNTER && vars->val.integer) {
+                                counter_bits = 32;
+                                counter_value = (guint32)*vars->val.integer;
+                            } else if (vars->type == ASN_COUNTER64 && vars->val.counter64) {
+                                counter_bits = 64;
+                                counter_value = ((guint64)(guint32)vars->val.counter64->high << 32) |
+                                                 (guint32)vars->val.counter64->low;
+                            }
+                        }
                         break;
                     }
                     if (!result[0]) {
@@ -402,10 +426,15 @@ void snmp_poll_all_targets(AppContext *app) {
          * result rather than corrupting a newly loaded configuration. */
         if (i < app->SnmpContext.total_targets &&
             app->SnmpMetric[i].is_active &&
+            app->SnmpMetric[i].id == target_id &&
+            strcmp(app->SnmpMetric[i].community, community) == 0 &&
             strcmp(app->SnmpMetric[i].ip_address, ip_address) == 0 &&
             strcmp(app->SnmpMetric[i].oid_str, oid_str) == 0) {
             snprintf(app->SnmpMetric[i].last_value,
                      sizeof(app->SnmpMetric[i].last_value), "%s", result);
+            app->SnmpMetric[i].sample_valid = updated > 0;
+            app->SnmpMetric[i].counter_bits = counter_bits;
+            app->SnmpMetric[i].counter_value = counter_value;
             if (updated > 0) app->SnmpMetric[i].last_updated = updated;
         }
         pthread_mutex_unlock(&app->SnmpContext.lock);

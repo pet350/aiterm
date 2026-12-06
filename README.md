@@ -8,9 +8,9 @@ normal shell work, persistent MariaDB-backed sessions, AI-assisted
 terminal analysis, optional automatic command execution, SNMP telemetry,
 a provider abstraction, caching, noise filtering, rate limiting,
 export/printing, session-aware configuration, infrastructure monitoring,
-historical resource analysis, and read-only AI-assisted host reporting.
+historical resource analysis, cross-host event correlation, and read-only AI-assisted host reporting.
 
-> **Current source tree:** 0.9.15-alpha-1c (includes SNMP Manager hotfix) / November 2026\
+> **Current source tree:** 0.9.15-alpha-3a (Cross-host event correlation) / December 2026\
 > **Primary build system:** GNU Make\
 > **Configuration file:** searched in several locations, falling back to
 > `/etc/aiterm.conf` (see [Configuration](#configuration))
@@ -23,11 +23,280 @@ The project is built around one principle:
 
 ------------------------------------------------------------------------
 
-## What's New in 0.9.15-alpha-1c
+## What's New in 0.9.15-alpha-3a
+
+AITerm now correlates recent adverse observations across distinct host names
+before asking an AI provider to interpret them. It does not require an AI
+provider, new polling, or a database migration to identify candidates.
+
+- **Connectivity and interface symptoms:** SSH collection failure transitions,
+  explicit SNMP operational-down/lower-layer-down transitions, and rising
+  IF-MIB interface error-rate alarms.
+- **Concurrent resource pressure:** separate groups for memory, root disk and
+  swap threshold crossings. Uptime decreases form a separate possible-reboot
+  group; a decrease does not establish the cause of a reboot.
+- A candidate requires at least two distinct host names with observations in
+  the same fixed 15-minute window, among events observed in the last 60 minutes.
+  Observation timestamps, rather than analyzer execution timestamps, determine
+  the grouping. Host names are compared case-insensitively with trailing dots
+  ignored; short names, FQDNs and IP aliases are not resolved to a common identity.
+- A maximum of one recent qualifying group per symptom family is shown, with
+  up to six representative events per group and an omitted-host count. Results
+  are based on the existing 512-event in-memory buffer and are not a complete
+  incident history. A recovery is not counted as an adverse event, but an earlier
+  adverse observation can still appear until it ages out; this is retrospective
+  correlation, not a live incident state machine.
+- Suppressed events (including maintenance observations) do not contribute to
+  candidates. Failed SNMP polls and database-restored SSH samples do not create
+  analyzer transitions. Local thresholds use the local collector timestamp.
+  Non-service maintenance suppression now also considers observation time when
+  the relevant window is still present in the policy store.
+- Use **Managers → Host Analysis Manager → Correlations** to show a snapshot
+  in the existing details pane. The hostname search filters which candidates
+  qualify, not their peers; the collector-source selector does not filter the
+  correlation calculation. Select a host or refresh to return to host details.
+- Manual, periodic and event-driven read-only AI reports include the relevant
+  candidate context within the existing request budget. Event reports still
+  acknowledge the original event sequence only after a successful response;
+  correlation creates no synthetic event or additional provider request or
+  historical query. The same candidate may appear in multiple existing reports.
+
+```text
+/hosts correlate
+/hosts correlate xen*
+/hosts correlate *.example.net
+```
+
+An empty result means insufficient matching buffered evidence, not proof of
+infrastructure health. An SSH collection failure does not prove a host outage;
+co-occurring interface alarms do not prove that the device caused other failures.
+Validate topology, shared dependencies, administrative state and collector
+health independently. No topology discovery or automated remediation is added
+by 3a. Service criticality and maintenance behavior from alpha-2b are retained.
+
+Run `make test-host-correlation` for the standalone C regression suite.
+For analyzer/report integration use `make test-host-service-events` and
+`make test-host-report` on a system with the build dependencies installed.
+See [alpha-3a release notes](RELEASE-alpha-3a.md). A clean rebuild is required.
+Source packages now retain regression test sources and release notes. Generated
+`.o`, `.d`, build ID and resource files are excluded from this release archive.
+
+## Alpha-2b: Service criticality and maintenance awareness
+
+- Per-host exact systemd unit criticality: critical, high, normal (default),
+  low, ignored. Low and ignored observations are recorded but do not trigger
+  event-driven AI reports. Severity informs the report, not queue ordering.
+- One persistent maintenance window per host, immediate or scheduled in UTC.
+  Windows expire automatically (start inclusive, end exclusive). New events
+  classified during maintenance are retained but excluded from automatic event
+  reports. Existing queued/in-flight alerts are not retroactively canceled;
+  manual and periodic reporting, telemetry and persistence continue.
+- Service events identify individual failed units and re-alert on a later fresh
+  observation if a unit remains failed after suppression ends. No recovery is
+  inferred from incomplete failed-unit lists; disappearance from a complete
+  list does not establish that the unit is running. First observed failures
+  can generate events. Only the existing local systemd collector supplies unit
+  evidence; remote policies are metadata until a future remote collector exists.
+- Service Criticality and Maintenance buttons use the manager CSS theme. Both
+  policies use the existing local user's host-policies.ini with atomic writes;
+  no new MariaDB schema, polling requests or dependencies.
+
+```text
+/hosts service list [HOST]
+/hosts service set HOST UNIT critical|high|normal|low|ignored
+/hosts service remove HOST UNIT
+/hosts maintenance list
+/hosts maintenance show HOST
+/hosts maintenance start HOST MINUTES ["reason"]
+/hosts maintenance schedule HOST YYYY-MM-DDTHH:MM:SSZ YYYY-MM-DDTHH:MM:SSZ ["reason"]
+/hosts maintenance clear HOST
+```
+
+Maintenance duration: 1 minute to 30 days for immediate windows; scheduled
+windows must end in the future and last no more than 30 days. Saving a window
+replaces the previous window for that host. Removing a host role does not
+remove independent service rules or maintenance windows. Other event types
+retain change-driven behavior and are not replayed automatically after a window.
+A clean rebuild is required. See `RELEASE-alpha-2b.md`.
+
+## Alpha-2a: Host roles and expected availability
+
+Host policies assign a role and an availability expectation to an exact hostname.
+The Host Analysis Manager has Role and Expected columns and a **Host Policy**
+button for the selected host. The same policies are available in dumps, event
+messages and read-only AI reports. Policy edits are local operations, not AI
+requests. Policies persist in `$XDG_CONFIG_HOME/aiterm/host-policies.ini`
+(default `~/.config/aiterm/host-policies.ini`), independently of MariaDB.
+
+```text
+/hosts policy list
+/hosts policy set xen.gigaware.lan hypervisor always
+/hosts policy set workstation.example workstation intermittent
+/hosts policy show xen.gigaware.lan
+/hosts policy remove workstation.example
+```
+
+Roles: `unspecified`, `server`, `workstation`, `router`, `switch`, `firewall`,
+`hypervisor`, `storage`, `domain-controller`, `access-point`, `printer`, `other`.
+Expectations: `unspecified` (default), `always`, `intermittent`, `unmanaged`.
+Hostnames are case-insensitive; trailing dots are normalized. Policies are exact,
+not wildcards, and can be set before a collector discovers the host. Different
+names/IP addresses are not automatically merged. Unmanaged is an expectation
+label, not a switch to disable collectors or notifications.
+
+Availability is a separate interpretation of recent successful local, live SSH
+or valid SNMP evidence (freshness window: max of 900 seconds and three local
+refresh intervals). Cached SSH database restores do not establish current
+availability. An SSH failure, stale data, and paused monitoring remain unknown,
+not proof of an outage. Fresh successful evidence from another source takes
+precedence over a failed collection; the timestamps and raw collector errors
+remain visible. Alpha-2b adds separate service and maintenance policy controls.
+
+See `RELEASE-alpha-2a.md` and `make test-host-policy`.
+
+## What's New in 0.9.15-alpha-1g
 
 The 0.9.15 series focuses on **infrastructure intelligence**: collect and
 retain observations locally, calculate trends without AI requests, and use
 AI to interpret selected infrastructure evidence.
+
+### Alpha-1g: Multi-host comparative charts and historical uptime
+
+- Open **Managers → Host Trends Manager** or `/hosts charts *`. Choose
+  **Compare hosts: history** for a shared-axis time series, or **Compare hosts:
+  latest values** for horizontal bars. The original individual host mode remains.
+- Select a common resource metric (uptime in days, load, memory, disk or swap)
+  or, in the SNMP counter category, an exact OID. Only hosts with valid returned
+  samples for the metric participate; matching OIDs do not prove that interface
+  instances are semantically equivalent on different devices.
+- The color-coded host checklist controls visibility in both comparison views.
+  Hover to inspect timestamps and source identity. Latest values are observations
+  within the chosen window, not synchronized measurements or extrapolations.
+  Stale bars are dimmed and the legend marks samples older than 15 minutes at query time.
+- Uptime is retrieved from the existing local JSON and SSH history; no migration.
+  Older local zero uptime values are omitted because they cannot be distinguished
+  from an unsuccessful uptime read. Historical gaps remain visible.
+- One series per exact hostname and selected metric: freshest valid source wins,
+  with local preferred on ties. Sources are not stitched together. Host aliases
+  are not resolved. All series remain available in individual mode.
+- Comparison counts describe the returned history, not the full configured
+  inventory. The existing 200,000-row and 256-series limits remain explicit.
+  Visibility resets on metric changes or a refreshed query.
+- No new dependencies, AI calls, collection jobs, or database threads.
+  Run `make test-host-chart` for individual and comparative rendering and lookup tests.
+  See [alpha-1g release notes](RELEASE-alpha-1g.md).
+
+### Alpha-1f-p1-r4: File chooser theme
+
+- Apply the shared `session-dialog` manager-window CSS to the upload chooser.
+- Style the file browser, sidebar, header and action controls with the same dark, amber and green palette; keep the extra rules scoped to the upload dialog.
+- Preserve the flat paperclip, button position, File menu entry, text commands and asynchronous worker.
+
+### Alpha-1f-p1-r3: Paperclip appearance
+
+- Restore the original icon-only symbolic paperclip with the same flat GTK style as the Send and Copy buttons.
+- Retain the working r2 layout, button diagnostics, File menu entry, and `/upload file` command.
+- No changes to the chooser, upload worker, or AutoChunk logic. Desktop verification of the restored appearance and click behavior remains necessary.
+
+### Alpha-1f-p1-r2: Upload control revision
+
+- Preserve `/upload file`, the working command-based file chooser entry point.
+- Add **File → Analyze File…** and an ordinary labeled **Upload** button at the left of the input bar, with mapping, signal, press and release diagnostics.
+- Bound the status label width and show its full progress message in a tooltip.
+- No changes to the live-tested background worker or AutoChunk planner. The original missing mouse-event cause remains unconfirmed; verify the new control on the affected desktop.
+
+### Alpha-1f-p1-r1: File chooser revision
+
+- Explicitly show and present a nonmodal GTK file chooser; dispatch on its response instead of running a nested dialog loop.
+- Trace paperclip clicks, chooser creation, mapping and selection in debug mode.
+- Track chooser ownership in `AppContext` and generated header dependencies in the Makefile.
+- Run `make test-file-upload-dialog` in a graphical session for the chooser smoke test.
+
+### Alpha-1f-p1: Background file analysis and AutoChunk resilience
+
+- The paperclip reads selected UTF-8 text files in a dedicated, joinable
+  `aiterm-upload` worker. No terminal capture or file reading on GTK's thread.
+- File contents are separate source data (`TAG_FILE`), not repeated user prompts.
+  The response is read-only, isolated from conversation history and automatic
+  command execution. No file or result is automatically saved to MariaDB.
+- One active AI job at a time. Local commands, terminals and managers remain
+  available; new AI requests wait until the upload ends. Use `/upload status`
+  and `/upload cancel` to inspect progress and cooperatively cancel it.
+- Shared bounded chunk planning reserves instruction and markup space, limits
+  ingestion to 32 passes and checks complete source coverage before synthesis.
+  Oversized inputs are rejected explicitly. No secondary provider-side splitting.
+- See [alpha-1f-p1 release notes](RELEASE-alpha-1f-p1.md) and run
+  `make test-auto-chunk`, `make test-file-upload`.
+
+### Alpha-1f: Native Host Trends Manager
+
+- Open **Managers → Host Trends Manager**, the **Trends** button in the Host
+  Analysis Manager, or `/hosts charts [hostname/glob]`.
+- Choose resources or SNMP counter rates, a host pattern and a 1h/6h/24h/7d/30d
+  historical window; click **Load / Refresh**, then select an individual series.
+- Native Cairo plotting uses actual timestamps, fixed 0–100% axes for utilization,
+  automatic axes for load/rates, sample statistics and mouse inspection.
+- Missing resource observations beyond 15 minutes break lines. SNMP rates are
+  independent intervals, with dashed amber for estimated rollovers, and no
+  interpolation across excluded intervals. Counter rates remain raw increments/s.
+- Uses the existing asynchronous Host DB queries and structured trend engine;
+  no additional collector, thread, database schema or AI request. Stale replies
+  are ignored after refreshing or closing the window. Row and series caps are shown.
+- `make test-host-chart` exercises the Cairo renderer and interval lookup without
+  a display, database or SNMP device. See [alpha-1f release notes](RELEASE-alpha-1f.md).
+
+### Alpha-1e: Historical intelligence in AI host reports
+
+- Manual, periodic and significant-event reports now combine current snapshots
+  with seven days of resource trends and 24 hours of SNMP counter rates.
+- Historical queries run on the existing Host DB worker, scoped to the manual
+  pattern, full inventory, or affected event hosts. The GTK scheduler prepares
+  evidence asynchronously without reserving the AI processing slot until submission.
+- A 45-second preparation deadline permits snapshot-only or partial-history
+  reports if the database is slow or unavailable. Missing and shortened evidence
+  is explicitly identified. Existing SQL queries may still finish after that deadline.
+- Provider-specific byte budgets are partitioned between current observations,
+  resource history and SNMP history; large sections are shortened at line boundaries.
+- The existing read-only response path, event acknowledgement and automatic
+  reporting controls remain in use. One provider request per submitted report.
+- `strip_blank_lines()` releases its intermediate result and ANSI debug color
+  allocation, retaining the final ANSI stripping and returning its owned buffer.
+  `strip_ansi()` also avoids leaking debug color allocations on allocation failure.
+- Regression tests: `make test-host-counter` and `make test-host-report`.
+  See [alpha-1e release notes](RELEASE-alpha-1e.md).
+
+### Alpha-1d: Historical SNMP counter rates
+
+- Query stored SNMP Counter32 and Counter64 readings with `/hosts trends snmp`.
+- Preserve exact unsigned counter values and width in existing JSON history;
+  older explicitly typed Net-SNMP text remains readable.
+- Calculate min/max/latest and time-weighted mean increments per second,
+  with sample freshness and rate coverage. Infer possible single wraps near
+  counter boundaries; exclude other decreases, invalid samples, type changes
+  and intervals longer than 15 minutes.
+- Avoid writing failed polls over previous successful observations. Clear
+  cached readings when a target's identity changes on reload.
+- No schema migration, new dependencies or AI calls. See
+  [alpha-1d release notes](RELEASE-alpha-1d.md).
+
+### Alpha-1c-p1: Host DB connection recovery
+
+- Dedicated worker explicitly reconnects after lost connections, including
+  an unavailable database at startup; no transparent reconnect within a transaction.
+- Connection retries use 5, 10, 20, 40 and 60-second backoff, capped at 60 seconds.
+- Up to 1,024 outstanding jobs are admitted, including deferred writes and the
+  active job. Writes waiting for a connection are retained in memory and replayed
+  in FIFO order. New jobs are rejected when the cap is reached.
+- SSH history transactions with an unknown COMMIT outcome are not replayed;
+  the status counters identify these cases. Other writes may be replayed on
+  connection loss where safe. Non-connection SQL errors are not retried.
+- Historical queries receive an explicit failure response while disconnected.
+  `/hosts db status` shows the last known connection state, reconnect counts,
+  deferred work, rejections, failures and the last error.
+- A clean shutdown cancels undelivered Host DB replies, and does not wait for
+  an unavailable server to return. Deferred jobs are not durable across restarts.
+- No new dependencies or database schema changes. See
+  [alpha-1c-p1 release notes](RELEASE-alpha-1c-p1.md).
 
 ### Alpha-1c: architecture and SNMP Manager fix
 
@@ -68,10 +337,9 @@ AI to interpret selected infrastructure evidence.
   SNMP polling remains independent.
 
 See [Host Analysis and Historical Trends](#host-analysis-and-historical-trends)
-and the [alpha-1c release notes](RELEASE-alpha-1c.md) for details. The
-[SNMP hotfix notes](RELEASE-alpha-1c-snmp-fix.md) describe the selection fix.
-This is an alpha release; target-system regression testing of alpha-1c and
-its SNMP hotfix is still required before treating it as production-ready.
+for details, including the alpha-1c SNMP Manager selection fix.
+Alpha-1c and its SNMP hotfix were built, tested and published by the maintainer.
+Alpha-1c-p1 passed initial maintainer runtime testing; deliberate outage/recovery testing remains outstanding. Alpha-1d requires target-system build and validation.
 
 ## Earlier Release Highlights
 
@@ -292,8 +560,8 @@ managing targets.
 Host Analysis combines local Linux, systemd, SNMP and explicitly opted-in
 SSH observations into a host inventory. Historical data and significant
 changes are retained in MariaDB. The local trend engine provides numerical
-statistics without contacting an AI provider, while optional read-only
-AI reports interpret current host evidence.
+statistics and cross-host correlation candidates without contacting an AI provider,
+while optional read-only AI reports interpret current and historical host evidence.
 
 ## AutoChunk
 
@@ -692,15 +960,20 @@ provider-appropriate size.
 
 **How the budget is split:**
 
--   The prompt plus about 1 KB of fixed overhead is subtracted first.
--   Terminal/TEE context may use at most 3/4 of what remains.
--   History gets the remainder, capped at 12000 bytes. Unused terminal
-    allowance is given back to history (still capped at 12000).
--   Large captures are never lost: the full capture stays in MariaDB; only
-    the bounded portion goes into the current request.
-
-**Chunking defaults:** maximum chunk size 32768 bytes, overlap 1024
-bytes. Chunk boundaries are UTF-8-safe and prefer natural breaks.
+-   Subtract the prompt and 1536 bytes of conservative protocol/markup allowance.
+-   Ordinary interactive requests reserve approximately a quarter of the remaining
+    context for history (capped at 12000 bytes). Read-only ingestion and file
+    analysis do not load conversational history.
+-   Oversized source context is planned before network requests, allowing extra
+    room for ingestion and synthesis prompts. At most 32 ingestion passes plus
+    one synthesis pass are allowed, with a minimum viable per-pass capacity.
+-   Source chunks cover contiguous, non-overlapping bytes and prefer UTF-8-safe
+    boundaries near a newline. The configured maximum chunk size is honored.
+    Digest size is bounded and shortened digests are explicitly marked. Failed
+    ingestion stops the analysis rather than silently skipping source content.
+-   Direct provider requests reject oversized contexts rather than splitting
+    them again. Budgets are logical text-byte estimates, not exact token or
+    serialized HTTP-body limits. Provider-side limits can still reject a request.
 
 Debug mode (`--debug`) prints the budget calculation and the final
 serialized JSON payload size for troubleshooting provider limits.
@@ -911,7 +1184,7 @@ Copy Terminal, Paste Terminal
 
 ## Managers
 Session Manager, History Manager, Noise Filter Manager, Policy Manager,
-SNMP Manager, AI Provider Manager, Host Analysis Manager
+SNMP Manager, AI Provider Manager, Host Analysis Manager, Host Trends Manager
 
 ## Tools
 Flush Tee Buffer, Open api keys window, Preferences
@@ -1240,11 +1513,15 @@ Local commands in the AI input pane (no AI provider call):
 /hosts analyzer stop
 /hosts events xen*
 /hosts events clear
+/hosts correlate
+/hosts correlate xen*
 ```
 
 Use hostnames configured in your own environment. Dump source filters are
 `local`, `snmp`, `ssh`, `systemd` and `database`. Clearing analyzer events
-clears the in-memory buffer, not the database history.
+clears the in-memory buffer, including correlation candidates, not the database history.
+The correlate command reads the existing event buffer without changing it; see
+[alpha-3a](#whats-new-in-0915-alpha-3a) for the grouping rules.
 
 ## Historical resource trends
 
@@ -1276,6 +1553,29 @@ at least three samples spanning 24 hours and a positive slope above 0.01
 percentage points per day. Projections are estimates, not guarantees.
 Host glob filtering precedes the 200,000-row historical query cap.
 
+## Historical SNMP counter trends
+
+```text
+/hosts trends snmp
+/hosts trends snmp ciscorouter* 1h
+/hosts trends snmp procurve* 7d
+/hosts trends snmp * 30d
+```
+
+Default window: 24 hours. Counter types come from wire metadata or explicitly
+typed historical strings; ordinary numbers, gauges and timeticks are not
+counters. Rates use stored sample timestamps, not configured poll intervals.
+Counter32 can wrap multiple times between archived samples, even without a
+visible decrease. Near-boundary decreases are only plausible single wraps;
+other decreases are excluded as reset/discontinuity candidates. Reset and
+wrap confirmation needs independent device evidence and is not implemented.
+Failed polls are not archived by the historical snapshot collector; short
+missing-poll intervals can therefore be bridged.
+Units are raw counter increments/s (octets/s for octet counters). Newest
+200,000 matching history rows and up to 256 counter series are shown. Reports
+are local calculations delivered through the existing asynchronous Host DB
+worker; no AI request is made.
+
 ## Read-only AI host reporting
 
 The reporting engine can send periodic summaries and significant-event
@@ -1300,6 +1600,29 @@ or local data collection. `/hosts off` suspends the Host Analysis subsystem.
 The Host Analysis Manager offers Report Settings, Report Status,
 Analyze Selected and Analyze All. Report intervals are 1–1440 minutes.
 
+Alpha-1e automatically includes historical evidence using the existing trend
+engine. Resource summaries use a seven-day window to permit disk-growth
+estimates, and SNMP counter summaries use a 24-hour window. Manual reports
+honor the requested host pattern; event reports use the affected host names
+from the event batch. Resource and SNMP queries retain the existing case-sensitive
+SQL pattern matching, row caps and counter-series cap.
+
+`/hosts report status` includes `Historical preparation` (none, querying or
+ready) and `History preparation timeouts`. The history preparation deadline
+is 45 seconds, checked on the existing five-second scheduler. Missing history
+is identified in the report; a late query result is ignored rather than sent
+in another AI request. A prepared report waits for the provider to become
+available, but is discarded and reconsidered if it reaches 120 seconds of age.
+The master toggle, idle suspension and mode-specific automatic-report toggles
+can cancel preparation. Historical reads already queued are not interrupted.
+
+Report context reserves 50% of its byte budget for current state/events, 30%
+for resource history and 20% for SNMP history. The existing historical output
+is sorted by host/metric; a shortened inventory report is not comprehensive
+or severity-ranked. Use a host-specific report when more detail is needed.
+Historical summary data is sent to the selected AI provider only when a report
+is submitted. Local statistical calculations do not themselves consume AI tokens.
+
 Default configuration:
 
 ```ini
@@ -1310,7 +1633,7 @@ host_report_interval_minutes=60
 ```
 
 **Privacy and costs:** automatic and manual AI reports can send hostnames,
-telemetry and service information to the configured AI provider and consume
+current and historical telemetry and service information to the configured AI provider and consume
 API tokens. Disable automatic reporting if you want local-only monitoring;
 raw SNMP-to-AI forwarding and Tee/Auto Reply are separate controls. Local
 historical queries and the analyzer do not require AI requests.
@@ -1345,6 +1668,7 @@ Host Analysis ---> Local analyzer ---> Events
 | `app->hostdb` | Database worker, queue and connection |
 | `app->host_report` | Reporting settings, scheduler and counters |
 | `app->manager.host_analysis` | Host Analysis Manager window state |
+| `app->manager.host_trends` | Host Trends Manager window state |
 
 Historical trend points and series are structured timestamped numerical
 data, independent of GTK rendering. Future Cairo charts and historical
@@ -1453,8 +1777,11 @@ A `GtkNotebook` holds up to **32** terminal tabs (`MAX_TABS`).
 
 -   **Command recall:** Up/Down arrows in the AI input recall earlier
     local commands.
--   **File analysis:** the paperclip button opens a file chooser and sends
-    the file's text to the AI as a `FILE ANALYSIS` request.
+-   **File analysis:** the Upload button, File → Analyze File… or `/upload file` opens a file chooser and sends
+    the file's text to the selected AI in a background worker. File analysis
+    accepts nonempty UTF-8 text up to 1 MiB, subject to the smaller provider
+    pass limit. Use `/upload status` or `/upload cancel`. Responses are read-only
+    and are not automatically inserted into conversation history.
 -   **Copy button:** copies the full AI string contents.
 -   **Preferences** (`Tools → Preferences`): terminal and AI pane
     transparency and fonts.
@@ -1930,7 +2257,8 @@ default). With `--debug`, look for `aiterm IDLE` messages.
 | `provider_keys.c` / `.h`                     | API keys reference window                       |
 | `gemini.c` / `.h`                            | Gemini `generateContent` client                 |
 | `openai.c` / `.h`                            | OpenAI-compatible client                        |
-| `auto_chunk.c` / `.h`                        | Context budgeting and chunking                  |
+| `auto_chunk.c` / `.h`, `chunk_budget.c` / `.h` | Context budgeting and bounded chunk planning    |
+| `file_upload.c` / `.h`                       | Dedicated background file analysis worker       |
 | `gemini_cache.c` / `.h`                      | Smart Cache                                     |
 | `ai_retry.c` / `.h`                          | AI retry engine                                 |
 | `ratelimit.c` / `.h`                         | Request limiter                                 |
@@ -1947,9 +2275,12 @@ default). With `--debug`, look for `aiterm IDLE` messages.
 | `host_ssh.c` / `.h`                         | Asynchronous OpenSSH transport                  |
 | `host_linux_remote.c` / `.h`                | Remote Linux collection and scheduling          |
 | `host_db.c` / `.h`                          | Host persistence, retention and historical queries |
-| `host_analyzer.c` / `.h`                    | Local change detection and event buffer         |
+| `host_analyzer.c` / `.h`                    | Local change detection, event buffer and correlation context |
+| `host_correlation_logic.c` / `.h`           | Portable, bounded cross-host correlation rules |
 | `host_trends.c` / `.h`                      | Historical numerical series and resource statistics |
-| `host_report.c` / `.h`                      | Read-only AI reporting scheduler                |
+| `host_chart.c` / `.h` | Native Cairo plot renderer and interval lookup |
+| `host_trends_gui.c` / `.h` | GTK3 Host Trends Manager |
+| `host_report.c` / `.h`                      | Asynchronous historical evidence and read-only AI reporting |
 | `session_manager.c` / `.h`                   | Session persistence                             |
 | `session_manager_gui.c` / `.h`               | Session Manager                                 |
 | `history_manager_gui.c` / `.h`               | History Manager                                 |
@@ -2208,7 +2539,7 @@ See `LICENSE` for the license applicable to this project.
 
 ## Project Status
 
-This README documents the **0.9.15-alpha-1c** source tree including the SNMP Manager hotfix. The source tree is the authoritative reference for behavior when this document and older historical notes disagree.
+This README documents the **0.9.15-alpha-3a** source tree, including host roles, service criticality, maintenance windows, cross-host correlation, comparative historical charts, background file analysis, Host DB recovery, historical SNMP counter analysis and read-only AI reporting. The source tree is the authoritative reference for behavior when this document and older historical notes disagree.
 
 Project author: Peter Talbott. Source: <https://github.com/pet350/aiterm>
 
@@ -2263,15 +2594,12 @@ using the same `PREFIX`, `DATADIR`, and `MANDIR` values used for installation.
 
 # Development Roadmap
 
-The following milestones are planned, not implemented in alpha-1c.
+The following milestones are planned after alpha-3a. Alpha-2a (host roles and
+expected availability), alpha-2b (service criticality and maintenance), and
+alpha-3a (cross-host event correlation) are implemented in this source tree.
 
 | Release | Focus |
 |---|---|
-| 0.9.15-alpha-1d | Historical SNMP counter rates, resets and rollovers |
-| 0.9.15-alpha-1e | Historical intelligence in AI host reports |
-| 0.9.15-alpha-1f | Native GTK3/Cairo graphical trends |
-| 0.9.15-alpha-2a/b | Host roles, service criticality and maintenance awareness |
-| 0.9.15-alpha-3a | Cross-host event correlation |
 | 0.9.15-alpha-4a | Independent SNMP-to-AI forwarding controls |
 | 0.9.15-alpha-5a | Persistent reporting baselines and acknowledgements |
 | 0.9.15-alpha-6a | Infrastructure health dashboard |

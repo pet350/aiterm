@@ -823,12 +823,12 @@ void* db_worker_thread(void *arg) {
      char *red      = g_strdup(global_app->ansi.red);
      char *nml      = g_strdup(global_app->ansi.normal);
 
-    DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s]%s ENTER arg%s=%s%p%s\n",
+    DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s ENTER arg%s=%s%p%s\n",
 	lt_pl, nml, cy, nml, yl, nml, gr, arg, nml);
     mysql_thread_init();
     DBWorkerData *data = (DBWorkerData *)arg;
     SET_THREAD_NAME("aiterm-db");
-    DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s]%s data=%s%p%s terminal=%s%p%s ai_analysis=%s%p%s user=%s%p%s ai=%s%p%s uuid=%s%p%s\n",
+    DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s data=%s%p%s terminal=%s%p%s ai_analysis=%s%p%s user=%s%p%s ai=%s%p%s uuid=%s%p%s\n",
                 lt_pl, nml, cy, nml, yl, 
 		red, (void*)data,yl,
                 red, data ? (void*)data->terminal_output : NULL, yl,
@@ -845,7 +845,7 @@ void* db_worker_thread(void *arg) {
 
     extern AppContext *global_app;
     if (!global_app || !global_app->database.global_db_conn) {
-        DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s]%s No global app/DB connection, jumping to cleanup data=%s%p%s\n",
+        DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s No global app/DB connection, jumping to cleanup data=%s%p%s\n",
 		lt_pl, nml, cy, nml, yl, red, (void*)data, nml);
         goto cleanup;
     }
@@ -861,7 +861,7 @@ void* db_worker_thread(void *arg) {
         lt_pl, nml, cy, nml, yl, red, data->sequence_id, yl, red, data->is_tee, nml);
 
     if (data->is_tee) {
-        DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s]%s TEE pointers before strlen: data=%s%p%s terminal=%s%p%s ai=%s%p%s uuid=%s%p%s\n",
+        DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s TEE pointers before strlen: data=%s%p%s terminal=%s%p%s ai=%s%p%s uuid=%s%p%s\n",
                 lt_pl, nml, cy, nml, yl, 
 		gr, (void*)data, yl,
 		gr, (void*)data->terminal_output, yl,
@@ -872,7 +872,7 @@ void* db_worker_thread(void *arg) {
         size_t ai_len  = data->ai_analysis ? strlen(data->ai_analysis) : 0;
         size_t uuid_len = data->session_uuid ? strlen(data->session_uuid) : 0;
 
-        DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s]%s TEE lengths out=%s%zu%s ai=%s%zu%s uuid=%s%zu%s\n",
+        DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s TEE lengths out=%s%zu%s ai=%s%zu%s uuid=%s%zu%s\n",
 		lt_pl, nml, cy, nml, yl,
 		gr, out_len, yl,
 		gr, ai_len, yl,
@@ -882,7 +882,7 @@ void* db_worker_thread(void *arg) {
         char *esc_ai  = malloc(ai_len * 2 + 1);
         char *esc_uuid = malloc(uuid_len * 2 + 1);
 
-        DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s]%s escaped allocations out=%s%p%s ai=%s%p%s uuid=%s%p%s\n",
+        DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s escaped allocations out=%s%p%s ai=%s%p%s uuid=%s%p%s\n",
                 lt_pl, nml, cy, nml, yl,
                 red, (void*)esc_out, yl,
 		red, (void*)esc_ai, yl,
@@ -899,7 +899,7 @@ void* db_worker_thread(void *arg) {
             size_t query_len = strlen(esc_out) + strlen(esc_ai) + strlen(esc_uuid) +
                                strlen(data->session_uuid ? data->session_uuid : "") + 512;
             char *query = malloc(query_len);
-            DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s]%s query alloc=%s%p%s size=%s%zu%s\n",
+            DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s query alloc=%s%p%s size=%s%zu%s\n",
                 lt_pl, nml, cy, nml, yl,
 		red, (void*)query, yl,
 		red, query_len, nml);
@@ -932,12 +932,12 @@ void* db_worker_thread(void *arg) {
                                 mysql_error(global_app->database.global_db_conn));
                 }
 
-                DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s]%s mysql_query rc=%s%d%s query=%s%p%s\n",
+                DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s mysql_query rc=%s%d%s query=%s%p%s\n",
 			lt_pl, nml, cy, nml, yl,
 			red, qrc, yl,
 			red, (void*)query, nml);
 
-                DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s]%s FREE query=%s%p%s\n",
+                DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s FREE query=%s%p%s\n",
 	                lt_pl, nml, cy, nml, yl,
  			gr, (void*)query, nml);
 
@@ -945,17 +945,17 @@ void* db_worker_thread(void *arg) {
             }
         }
 
-        DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s] %sFREE esc_out=[%s%p%s]%s\n", 
+        DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s] %sFREE esc_out=[%s%p%s]%s\n", 
 		lt_pl, nml, cy, nml, gr,
 		red, (void*)esc_out, gr, nml);
 
         free(esc_out);
-        DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s] %sFREE esc_ai=[%s%p%s]%s\n",
+        DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s] %sFREE esc_ai=[%s%p%s]%s\n",
 		lt_pl, nml, cy, nml, gr,
 		red,  (void*)esc_ai, gr, nml);
 
         free(esc_ai);
-        DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s] %sFREE esc_uuid=[%s%p%s]%s\n",
+        DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s] %sFREE esc_uuid=[%s%p%s]%s\n",
 		lt_pl, nml, cy, nml, gr,
 		red,  (void*)esc_uuid, gr, nml);
 
@@ -980,7 +980,7 @@ void* db_worker_thread(void *arg) {
             size_t query_len = strlen(esc_user) + strlen(esc_ai) + strlen(esc_uuid) +
                                strlen(target_uuid ? target_uuid : "") + 512;
             char *query = malloc(query_len);
-            DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s] %snonTEE query alloc=[%s%p%s] size=[%s%zu%s]%s\n", 
+            DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s] %snonTEE query alloc=[%s%p%s] size=[%s%zu%s]%s\n", 
 		lt_pl, nml, cy, nml, gr, 
 		red, (void*)query, gr,
 		red,  query_len, gr, nml);
@@ -992,12 +992,12 @@ void* db_worker_thread(void *arg) {
                          esc_user, target_uuid ? target_uuid : "", data->sequence_id,
                          esc_ai, esc_uuid, data->sequence_id);
                 int qrc = mysql_query(global_app->database.global_db_conn, query);
-                DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s]%s nonTEE mysql_query rc=[%s%d%s] query=[%s%p%s]%s\n", 
+                DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s]%s nonTEE mysql_query rc=[%s%d%s] query=[%s%p%s]%s\n", 
 			lt_pl, nml, cy, nml, gr, 
 			red, qrc, gr, 
 			red, (void*)query, gr, nml);
 
-                DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s] %sFREE nonTEE query=[%s%p%s]%s\n",
+                DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s] %sFREE nonTEE query=[%s%p%s]%s\n",
 			lt_pl, nml, cy, nml, gr, 
 			red,  (void*)query, gr, nml);
 
@@ -1005,17 +1005,17 @@ void* db_worker_thread(void *arg) {
             }
         }
 
-        DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s]%s FREE esc_user=[%s%p%s]%s\n", 
+        DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s]%s FREE esc_user=[%s%p%s]%s\n", 
 		lt_pl, nml, cy, nml, gr, 
 		red, (void*)esc_user, gr, nml);
 
         free(esc_user);
-        DEBUG_PRINT("[%sMEMDBG %s]: [%sWORKER%s] %sFREE nonTEE esc_ai=[%s%p%s]%s\n", 
+        DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s] %sFREE nonTEE esc_ai=[%s%p%s]%s\n", 
 		lt_pl, nml, cy, nml, gr,
 		red, (void*)esc_ai, gr, nml);
 
         free(esc_ai);
-        DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s]%s FREE nonTEE esc_uuid=[%s%p%s]%s\n", 
+        DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s]%s FREE nonTEE esc_uuid=[%s%p%s]%s\n", 
 		lt_pl, nml, cy, nml, gr, 
 		red, (void*)esc_uuid, gr, nml);
         free(esc_uuid);
@@ -1028,36 +1028,36 @@ void* db_worker_thread(void *arg) {
     cleanup:
     /* DBWorkerData owns these copies exclusively.  The caller never frees them
      * after successful pthread_create(). */
-    DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s]%s CLEANUP data=[%s%p%s]%s\n", 
+    DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s]%s CLEANUP data=[%s%p%s]%s\n", 
 	lt_pl, nml, cy, nml, gr, 
 	red, (void*)data, gr, nml);
 
-    DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s]%s FREE terminal_output=[%s%p%s]%s\n", 
+    DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s]%s FREE terminal_output=[%s%p%s]%s\n", 
 	lt_pl, nml, cy, nml, gr,
 	red, (void*)data->terminal_output, gr, nml);
 
     g_free(data->terminal_output);
-    DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s]%s FREE ai_analysis=[%s%p%s]%s\n",
+    DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s]%s FREE ai_analysis=[%s%p%s]%s\n",
 	lt_pl, nml, cy, nml, gr, 
 	red,  (void*)data->ai_analysis, gr, nml);
 
     g_free(data->ai_analysis);
-    DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s] %sFREE user_text=[%s%p%s]%s\n", 
+    DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s] %sFREE user_text=[%s%p%s]%s\n", 
 	lt_pl, nml, cy, nml, gr,
 	red, (void*)data->user_text, gr, nml);
 
     g_free(data->user_text);
-    DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s] %sFREE ai_text=[%s%p%s]%s\n", 
+    DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s] %sFREE ai_text=[%s%p%s]%s\n", 
 	lt_pl, nml, cy, nml, gr, 
 	red, (void*)data->ai_text, gr, nml);
 
     g_free(data->ai_text);
-    DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s] %sFREE session_uuid=[%s%p%s]%s\n", 
+    DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s] %sFREE session_uuid=[%s%p%s]%s\n", 
 	lt_pl, nml, cy, nml, gr,
 	red, (void*)data->session_uuid, gr, nml);
  
     g_free(data->session_uuid);
-    DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s] %sFREE history_role=[%s%p%s]%s\n",
+    DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s] %sFREE history_role=[%s%p%s]%s\n",
 	lt_pl, nml, cy, nml, gr, 
 	red,  (void*)data->history_role, gr, nml);
 
@@ -1069,12 +1069,12 @@ void* db_worker_thread(void *arg) {
 	lt_pl, nml, cy, nml, gr, 
         red, completed_sequence_id, gr, nml);
 
-    DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s] %sFREE DBWorkerData=[%s%p%s]%s\n", 
+    DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s] %sFREE DBWorkerData=[%s%p%s]%s\n", 
 	lt_pl,  nml, cy, nml, gr, 
 	red, (void*)data, gr, nml);
 
     free(data);
-    DEBUG_PRINT("[%sMEMDBG%s ]: [%sWORKER%s]%s DBWorkerData released for seq [%s%d%s]%s\n",
+    DEBUG_PRINT("[%s DEBUG%s ]: [%sWORKER%s]%s DBWorkerData released for seq [%s%d%s]%s\n",
 	lt_pl, nml, cy, nml, gr,
         red, completed_sequence_id, gr, nml);
 
@@ -1332,18 +1332,18 @@ char* strip_ansi(const char *input) {
     if (!input)
         return NULL;
 
+    size_t len = strlen(input);
+    char *output = malloc(len + 1);
+
+    if (!output)
+        return NULL;
+
     char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
     char *cy      = g_strdup(global_app->ansi.cyan);
     char *yl      = g_strdup(global_app->ansi.yellow);
     char *gr      = g_strdup(global_app->ansi.green);
     char *red     = g_strdup(global_app->ansi.red);
     char *nml     = g_strdup(global_app->ansi.normal);
-
-    size_t len = strlen(input);
-    char *output = malloc(len + 1);
-
-    if (!output)
-        return NULL;
 
     const unsigned char *p = (const unsigned char *)input;
     size_t j = 0;
@@ -1849,15 +1849,15 @@ char* strip_blank_lines(const char *input_text) {
 
     long in_len = strlen(input_text);
     char *noise_result = noise_filter_apply(global_app, input_text);
-    DEBUG_PRINT("[%sMEMDBG %s]: [%sBLANK_LINES%s]%s noise_result=%s%p%s len=%s%zu%s input=%s%p%s\n",
+    DEBUG_PRINT("[%s DEBUG %s]: [%sBLANK_LINES%s]%s noise_result=%s%p%s len=%s%zu%s input=%s%p%s\n",
                 lt_pl, nml, cy, nml, yl, gr, (void*)noise_result,
 		yl, gr, noise_result ? strlen(noise_result) : 0,
 		yl, gr, (void*)input_text, nml);
 
     char *input_string = g_strdup(noise_result ? noise_result : "");
-    DEBUG_PRINT("[%sMEMDBG %s]: [%sBLANK_LINES%s]%s input_string copy=%s%p%s\n", 
+    DEBUG_PRINT("[%s DEBUG %s]: [%sBLANK_LINES%s]%s input_string copy=%s%p%s\n", 
 		lt_pl, nml, cy, nml, yl, red, (void*)input_string, nml);
-    DEBUG_PRINT("[%sMEMDBG %s]: [%sBLANK_LINES%s]%s FREE noise_result=%s%p%s\n",
+    DEBUG_PRINT("[%s DEBUG %s]: [%sBLANK_LINES%s]%s FREE noise_result=%s%p%s\n",
 		lt_pl, nml, cy, nml, yl, gr,  (void*)noise_result, nml);
     g_free(noise_result);
     int trimmed_count=0;
@@ -1883,20 +1883,23 @@ char* strip_blank_lines(const char *input_text) {
 	lt_pl, nml, cy, nml, yl, red, in_len, yl,
 	red, output_buffer->len, yl, red, trimmed_count, yl, nml);
 
-    DEBUG_PRINT("[%sMEMDBG %s]: [%sBLANK_LINES%s]%s FREE input_string=%s%p%s\n",
+    DEBUG_PRINT("[%s DEBUG %s]: [%sBLANK_LINES%s]%s FREE input_string=%s%p%s\n",
 	lt_pl, nml, cy, nml, yl, gr, (void*)input_string, nml);
     g_free(input_string);
     char *result = g_string_free(output_buffer, FALSE);
-    DEBUG_PRINT("[%sMEMDBG %s]: [%sBLANK_LINES%s]%s RETURN result=[%s%p%s] len=[%s%zu%s]%s\n",
-	lt_pl, nml, cy,nml, yl, red, (void*)result, yl, red, result ? strlen(result) : 0, yl, nml);
+    char *clean_result = strip_ansi(result);
+    g_free(result);
+    DEBUG_PRINT("[%s DEBUG %s]: [%sBLANK_LINES%s]%s RETURN result=[%s%p%s] len=[%s%zu%s]%s\n",
+	lt_pl, nml, cy,nml, yl, red, (void*)clean_result, yl, red, clean_result ? strlen(clean_result) : 0, yl, nml);
 
+    g_free(lt_pl);
     g_free(cy);
     g_free(yl);
     g_free(gr);
     g_free(red);
     g_free(nml);
 
-    return result;
+    return clean_result;
 }
 
 void print_version(AppContext *app) {
