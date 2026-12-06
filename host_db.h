@@ -34,6 +34,8 @@ void host_db_save_collection_result(AppContext *app, const HostDetails *host,
 void host_db_query_history(AppContext *app, const char *hostname, guint hours,
                            guint limit, HostDBReportCallback callback, gpointer data);
 void host_db_query_trends(AppContext *,const char *,guint,HostDBReportCallback,gpointer);
+void host_db_query_snmp_trends(AppContext *,const char *,guint,HostDBReportCallback,gpointer);
+void host_db_query_chart(AppContext *,const char *,guint,gboolean,HostDBChartCallback,gpointer);
 void host_db_queue_cleanup(AppContext *app);
 gchar *host_db_format_status(AppContext *app);
 #endif

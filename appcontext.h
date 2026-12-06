@@ -90,12 +90,17 @@ typedef enum {
     HOST_COLLECT_ERROR
 } HostCollectorResult;
 
+
+// Delta-4: remote Linux telemetry, separate from local collector fields.
+// Epsilon-3: adaptive SSH timing, protected by host_analysis.mutex.
+// Runtime-only until SSH profile persistence is implemented.
 typedef struct {
     int failed_services;
     int tcp_connections;
 
     double cpu_percent;
     double load_avg;
+    double remote_linux_load;
 
     long memory_used;
     long memory_total;
@@ -105,43 +110,45 @@ typedef struct {
     long swap_total;
     long uptime_seconds;
 
+    long long remote_linux_uptime;
+    long long remote_linux_mem_total;
+    long long remote_linux_mem_available;
+    long long remote_linux_swap_total;
+    long long remote_linux_swap_free;
+    long long remote_linux_disk_total;
+    long long remote_linux_disk_used;
+
     char hostname[256];
     char description[256];
     char systemd_error[256];
     char systemd_failed_units[HOST_SYSTEMD_MAX_FAILED][HOST_SYSTEMD_UNIT_NAME_MAX];
+    char remote_linux_kernel[128];
+    char remote_linux_error[256];
 
+    time_t local_collected_at; /* local-only live observation; never restored */
     time_t systemd_collected_at;
     time_t last_update;
+    time_t remote_linux_last_success;
+    time_t remote_linux_collected_at;
 
     HostCollectorResult systemd_result;
+    HostCollectorResult remote_linux_result;
     HostSource source; /* legacy primary source, retained for compatibility */
     HostState state;
 
     guint source_flags; /* authoritative multi-source membership */
     guint systemd_failed_stored;
-
-    unsigned long journal_errors;
-
-    /* Delta-4: remote Linux telemetry, separate from local collector fields. */
-    /* Epsilon-3: adaptive SSH timing, protected by host_analysis.mutex.
-     * Runtime-only until SSH profile persistence is implemented. */
     guint ssh_last_duration_ms;
     guint ssh_recent_max_ms;
     guint ssh_timeout_seconds;
     guint ssh_success_count;
     guint ssh_timeout_count;
+
+    unsigned long journal_errors;
+
+    gboolean remote_linux_live; /* latest SSH attempt occurred this process */
     gboolean remote_linux_in_flight;
-    time_t remote_linux_last_success;
     gboolean remote_linux_valid;
-    HostCollectorResult remote_linux_result;
-    time_t remote_linux_collected_at;
-    char remote_linux_kernel[128];
-    char remote_linux_error[256];
-    double remote_linux_load;
-    long long remote_linux_uptime;
-    long long remote_linux_mem_total, remote_linux_mem_available;
-    long long remote_linux_swap_total, remote_linux_swap_free;
-    long long remote_linux_disk_total, remote_linux_disk_used;
 } HostDetails;
 
 typedef struct {
@@ -151,6 +158,9 @@ typedef struct {
     char value[256];
     time_t sampled_at;
     guint host_index;
+    gboolean sample_valid;     /* latest poll produced a real value */
+    guint counter_bits;        /* 0 (non-counter), 32 or 64 */
+    guint64 counter_value;     /* exact unsigned wire value */
 } HostSnmpObservation;
 
 /* Analyzer records: independently owned by the baseline table and event queue. */
@@ -167,6 +177,9 @@ typedef struct {
     char *host;
     char *metric;
     char *message;
+    gboolean suppressed; /* automatic event reports only; retained in history */
+    time_t observed_at;   /* collector timestamp, distinct from event creation */
+    int correlation_kind; /* explicit adverse transition; see host_correlation_logic.h */
 } HostAnalyzerEvent;
 
 /* Analyzer runtime: lifecycle, counters and events retain the host mutex.
@@ -187,37 +200,84 @@ typedef struct {
     guint source; /* GLib main-loop timer ID */
 } HostSSHScheduleContext;
 
+/* Host policy is independent of the shifting telemetry inventory. Protected by
+ * host_analysis.mutex; edits occur on the main thread. */
+typedef struct {
+    GKeyFile *entries;
+    gchar *path;
+    gboolean readable;
+} HostPolicyContext;
+
+typedef struct {
+    gchar role[32];
+    gchar expectation[32];
+} HostPolicy;
+
+typedef struct {
+    gint64 start, end; /* UTC epoch seconds, half-open [start,end) */
+    gchar reason[256];
+} HostMaintenance;
+
+
 typedef struct {
     HostDetails hosts[MAX_HOSTS];
     HostSnmpObservation *snmp_observations;
+    HostAnalyzerContext analyzer;
+    HostPolicyContext policy;
+    HostSSHScheduleContext ssh_schedule;
+
+    guint refresh_interval;
     guint snmp_observation_count;
+
     int count;
+
     pthread_mutex_t mutex;
     pthread_cond_t condition;
     pthread_t collector_thread;
-    HostAnalyzerContext analyzer;
+
     gboolean initialized;
     gboolean running;
     gboolean collector_started;
-    guint refresh_interval;
-    HostSSHScheduleContext ssh_schedule;
 } HostAnalysisContext;
 
 /* Zeta-1: dedicated Host Analysis persistence worker; connection owned by worker. */
 typedef struct {
     GThread *thread;
     GAsyncQueue *queue;
-    GMutex mutex;              /* status only; GAsyncQueue synchronizes jobs */
-    MYSQL *connection;         /* worker-thread exclusive */
+    GPtrArray *reply_sources;  		/* owned GSource references; mutex protected */
+    GHashTable *schedule_overrides;	/* edits before initial restore applies */
+    GMutex mutex;              		/* status, admission and main-context replies */
+
+    MYSQL *connection;         		/* worker-thread exclusive */
+    guint pending_jobs;        		/* admitted jobs, including deferred/in-flight */
+    guint deferred_jobs;
+
+    gboolean restore_submitted; 	/* worker-only */
+    gboolean connection_lost;   	/* worker-only error latch */
+    gboolean commit_attempted;  	/* worker-only, reset for each job */
     gboolean running;
     gboolean connected;
     gboolean restore_complete;
+
+    guint64 jobs_rejected;
+    guint64 jobs_retried;
+    guint64 jobs_dropped;
+    guint64 connect_attempts;
+    guint64 connections_established;
+    guint64  connection_losses;
+    guint64 uncertain_commits;
     guint64 jobs_processed;
     guint64 jobs_failed;
+
+    gint64 next_retry_us;      		/* monotonic deadline, protected by mutex */
+    gchar last_error[256];
 } HostDBContext;
 
 /* Host persistence: worker-owned jobs and main-context replies. */
 typedef void (*HostDBReportCallback)(AppContext *, const char *, gpointer);
+/* Chart replies are borrowed for the callback; the GUI may ref the array. */
+typedef struct HostChartResult HostChartResult;
+typedef void (*HostDBChartCallback)(AppContext *, const HostChartResult *, const char *, gpointer);
 
 typedef enum {
     DB_RESTORE,
@@ -229,23 +289,31 @@ typedef enum {
     DB_CLEANUP,
     DB_OBSERVATION,
     DB_TRENDS_QUERY,
+    DB_SNMP_TRENDS_QUERY,
     DB_QUIT
 } HostJobType;
 
 typedef struct {
     HostJobType type;
     HostDetails host;
+    HostDBReportCallback report_callback;
+    HostDBChartCallback chart_callback;
+
     gboolean enabled;
     gboolean success;
+
     guint duration_ms;
+    guint hours;
+    guint limit;
+
     char error_message[256];
     char collector[24];
     char metric[192];
+
     gchar *payload;
+
     time_t sampled_at;
-    guint hours;
-    guint limit;
-    HostDBReportCallback report_callback;
+
     gpointer callback_data;
 } HostDBJob;
 
@@ -310,15 +378,43 @@ typedef struct {
     guint64 through;
 } HostReportJob;
 
+/* Alpha-1e: independently owned report preparation; DB callbacks carry only
+ * a generation number, so cancelled/late replies cannot dereference freed jobs. */
+typedef struct {
+    HostReportJob report;
+    GPtrArray *patterns;
+    GPtrArray *snapshots;
+    GPtrArray *resource_history;
+    GPtrArray *snmp_history;
+    guint generation;
+    guint next_query;
+    gint64 started_us;
+    gboolean ready;
+} HostReportPreparation;
+
 /* Main-context-owned reporting scheduler; no GTK calls from analyzer workers. */
 typedef struct {
     guint timer;
-    gboolean periodic_enabled, event_enabled;
     guint interval_minutes;
-    gboolean stopping, in_flight;
+
+    gint64 periodic_due;
+    gint64 retry_due;
+
+    guint64 acknowledged;
+    guint64 submitted;
+    guint64 succeeded;
+    guint64 failed;
+
+    gboolean periodic_enabled;
+    gboolean event_enabled;
+    gboolean stopping;
+    gboolean in_flight;
+
     gchar *manual_pattern;
-    guint64 acknowledged, submitted, succeeded, failed;
-    gint64 periodic_due, retry_due;
+    HostReportPreparation *preparing;
+    guint preparation_generation;
+    guint64 history_timeouts;
+
     time_t last_success;
 } HostReportContext;
 
@@ -326,6 +422,8 @@ typedef struct {
 typedef struct {
     gint64 timestamp;
     double value;
+    gint64 interval_start; /* SNMP rate interval; zero for resource samples */
+    gboolean estimated;   /* plausible single counter rollover */
 } HostTrendPoint;
 
 typedef struct {
@@ -333,30 +431,83 @@ typedef struct {
     gchar *collector;
     gchar *metric;
     GArray *points;
+    gchar *label; /* optional SNMP display label */
+    guint counter_bits, counter_samples, counter_wraps, counter_decreases;
+    guint counter_gaps, counter_invalid, counter_type_changes;
+    gint64 covered_seconds;
+    double weighted_mean;
 } HostTrendSeries;
+
+struct HostChartResult {
+    GPtrArray *series; /* owned HostTrendSeries objects */
+    gint64 end;
+    guint hours;
+    gboolean row_cap, series_cap;
+};
+
+typedef struct {
+    AppContext *app;
+    HostChartResult *result;
+    gchar *error;
+    HostDBChartCallback callback;
+    gpointer user_data;
+} HostDBChartReply;
 
 typedef struct {
     guint count;
+    guint pressure_samples;
+
     double minimum;
     double maximum;
     double average;
+    double latest;
+    double slope_per_day;
+
     gint64 first;
     gint64 last;
-    double latest;
     gint64 max_gap;
-    double slope_per_day;
     gint64 longest_pressure;
-    guint pressure_samples;
 } HostTrendStats;
+
+/* Query-owned counter accumulator; rates use the same chart-ready series.
+ * Raw counter arithmetic stays unsigned/integer until the division. */
+typedef struct {
+    HostTrendSeries *rates;
+    char label[64];             /* most recent valid sample label */
+    guint bits, samples, invalid, gaps, decreases, wraps, type_changes;
+    gboolean have_previous;
+    guint64 previous_value;
+    gint64 previous_time, first, last, covered_seconds;
+    double total_delta;
+} HostCounterTrend;
 
 /* Host Analysis Manager: GTK main-context-owned window state. */
 typedef struct {
     AppContext *app;
     GtkWidget *window;
-    GtkListStore *store;
     GtkWidget *details;
     GtkWidget *summary;
+    GtkListStore *store;
 } HostManager;
+
+/* Comparison entries borrow immutable series owned by the chart result. */
+typedef struct {
+    const HostTrendSeries *series;
+    double axis_max;
+    gboolean visible;
+} HostChartSelection;
+
+/* Host Trends Manager: main-context-owned, no worker holds widget pointers. */
+typedef struct {
+    GtkWidget *window, *pattern, *kind, *period, *series, *drawing;
+    GtkWidget *status, *summary, *refresh, *hover;
+    GtkWidget *mode, *metric, *legend, *legend_scroll, *plot_scroll;
+    GArray *comparison; /* HostChartSelection; freed before data */
+    GPtrArray *data;
+    gint64 end;
+    guint hours;
+    gboolean loading;
+} HostTrendsManager;
 
 /* End Host Analysis subsystem types. */
 
@@ -432,18 +583,24 @@ typedef struct SnmpMetric {
     gboolean is_active;       // Individual target toggle
     gboolean alert_flag;      // Set TRUE if value crosses threshold
     time_t last_updated;      // Unix timestamp of last successful poll
+    gboolean sample_valid;
+    guint counter_bits;
+    guint64 counter_value;
 } SnmpHost;
 
 // Master Subsystem Context
 typedef struct SnmpContext {
     GList *metrics;              // Double-linked list of SnmpMetric pointers
+
     pthread_mutex_t lock;        // Mutex protecting metrics list & last_value reads
     pthread_t poller_thread;     // Background poller thread reference
+    pthread_cond_t poller_cond;  // Wakes poller immediately during shutdown/config changes
+
     gboolean loop_running;       // Thread loop controller flag
     gboolean initialized;        // SNMP mutex/condition initialization complete
-    pthread_cond_t poller_cond;  // Wakes poller immediately during shutdown/config changes
     gboolean enable_gemini_feed; // Master toggle to attach SNMP telemetry to prompts
     gboolean force_gemini_feed;  // Force SNMP feed to gemini
+
     int poll_interval_sec;       // Global polling cycle interval (default: 10s)
     
     // Quick telemetry stats
@@ -539,7 +696,8 @@ typedef enum {
     TAG_SYSTEM,	    // Meta-data. warninggs, system state
     TAG_STATUS,      // For UI labels/status bars (non-AI-fed)
     TAG_USER,        // Current user instruction/input
-    TAG_SNMP         // SNMP telemetry payload
+    TAG_SNMP,        // SNMP telemetry payload
+    TAG_FILE         // Uploaded text, not terminal output
 } TagType;
 
 // Configuration of AI Provider
@@ -628,41 +786,43 @@ typedef struct {
     GtkWidget *snmp;
     GtkWidget *provider;
     HostManager *host_analysis; /* main-context owned; NULL when closed */
+    HostTrendsManager *host_trends;
+    guint host_trends_generation; /* survives window destruction/reopening */
 } ManagerWindows;
 
 // Structure containing Local Command History
 // Added 0.9.4
 typedef struct {
-    GPtrArray *cmd_history;      // Dynamic string array from GLib
-    int history_index;          // Current position in history cycle
+    GPtrArray *cmd_history;      	// Dynamic string array from GLib
+    int history_index;          	// Current position in history cycle
     char *history_temp_entry;
 } LocalCommand;
 
 // Dedicated sub-structure for tracking API resource metrics
 // Added 0.9.5
 typedef struct {
-    GtkWidget *bar;         // The actual GTK progress bar widget pointer
-    long current;           // Accumulated session tokens currently active
-    long max;               // Absolute ceiling boundary for the active model
-    long last;              // Exact token weight consumed by the immediate last prompt
+    GtkWidget *bar;         		// The actual GTK progress bar widget pointer
+    long current;           		// Accumulated session tokens currently active
+    long max;               		// Absolute ceiling boundary for the active model
+    long last;              		// Exact token weight consumed by the immediate last prompt
 } TokenTracker;
 
 // Dedicated sub-structure for Smart Cache
 // Added 0.9.5-alpha
 typedef struct {
-    char *id;                  // Active "cachedContents/xxxx" handle
-    char *name;                // Resource ID (e.g. "cachedContents/1234567890")
-    char *system_instruction;  // System prompt pinned to this cache session
-    time_t created_at;         // Local creation timestamp
-    int ttl_seconds;           // Lifetime duration
-    int cached_token_count;    // Tokens currently stored in cache
-    int turn_count;            // Number of historical db rows frozen in this cache
-    int min_token_floor;       // Threshold required before triggering cache
-    long min_token_threshold;  // Minimum token count boundary
-    gboolean is_valid;         // Active valid cache flag
-    char prefix_fingerprint[65]; // SHA-256 of the newest row frozen in the cache
-    char *cache_model;         // Model the cache was built for (caches are model-bound)
-    time_t create_retry_after; // Do not retry a failed create before this time
+    char *id;                  		// Active "cachedContents/xxxx" handle
+    char *name;                		// Resource ID (e.g. "cachedContents/1234567890")
+    char *system_instruction;  		// System prompt pinned to this cache session
+    time_t created_at;         		// Local creation timestamp
+    int ttl_seconds;           		// Lifetime duration
+    int cached_token_count;    		// Tokens currently stored in cache
+    int turn_count;            		// Number of historical db rows frozen in this cache
+    int min_token_floor;       		// Threshold required before triggering cache
+    long min_token_threshold;  		// Minimum token count boundary
+    gboolean is_valid;         		// Active valid cache flag
+    char prefix_fingerprint[65]; 	// SHA-256 of the newest row frozen in the cache
+    char *cache_model;         		// Model the cache was built for (caches are model-bound)
+    time_t create_retry_after; 		// Do not retry a failed create before this time
 
     /* Gemini Interactions API parent used to persist GENERAL_DIRECTIVES.
      * This is deliberately separate from the legacy explicit content cache. */
@@ -711,7 +871,7 @@ typedef struct {
     gboolean session_write_global;        // Added 0.9.7-alpha
     gboolean session_read_global;         // Added 0.9.7-alpha
     gboolean load_from_session; 	  // Added 0.9.7-alpha
-    gboolean host_analysis_enabled;
+    gboolean host_analysis_enabled;	  // Added 0.9.15-alpha	
     gboolean snmp_ticker_enabled;	  // Added 0.9.8-tau-5
     gboolean is_network_available;	  // Added 0.9.9-beta
     gboolean offline_override;		  // Added 0.9.9-beta
@@ -733,20 +893,20 @@ typedef struct {
     GtkWidget *status_label;
     GtkWidget *tee_menu_item;
     GtkWidget *autoreply_menu_item;
+    GtkWidget *snmp_ticker_label;
 
     double transparency;
     double ai_transparency;
 
     char *terminal_font;
     char *ai_font;
-
-    GtkWidget *snmp_ticker_label;
     char *snmp_ticker_text;
-    gunichar *snmp_ticker_chars;   // Cached UTF-8 -> UCS-4 ticker text
-    glong snmp_ticker_len;         // Cached Unicode character count
+
+    gunichar *snmp_ticker_chars;	// Cached UTF-8 -> UCS-4 ticker text
+    glong snmp_ticker_len;         	// Cached Unicode character count
     size_t snmp_ticker_offset;
     guint snmp_ticker_timer_id;
-    gboolean ai_scroll_pending;      // Coalesces redundant GTK scroll-idle callbacks
+    gboolean ai_scroll_pending;         // Coalesces redundant GTK scroll-idle callbacks
 } SysWidgets;
 
 // Structure for controlling what process has access to the database
@@ -791,9 +951,9 @@ typedef struct {
     char *model;
     int active_dialog_count;
     GQueue *cmd_queue;      
-    gboolean is_command_running;       // Added 0.9.8-alpha IS the terminal busy
-    gboolean ticker_completed;          // SNMP ticker: TRUE when full payload has completed one pass
     GQueue *pending_autoexec_queue;    // Added 0.9.8-alpha Store chained commands safely
+    gboolean is_command_running;       // Added 0.9.8-alpha IS the terminal busy
+    gboolean ticker_completed;         // SNMP ticker: TRUE when full payload has completed one pass
 } RunTimeVariables;
 
 // Security configuration
@@ -819,14 +979,30 @@ typedef struct {
 // Constantly being updated
 // Completely modularized AppContext: 0.9.5-omega
 // Gemini stated: `AppContext` root now exclusively acts as a "Table of Contents" for your sub-systems.
-/* Synchronization state for the active provider configuration.
- * Reach it as app->provider_runtime.<member>. */
+// Synchronization state for the active provider configuration.
+// Reach it as app->provider_runtime.<member>.
 typedef struct {
     GMutex   mutex;               // Protects short provider-config snapshots only
     GCond    cond;                // Coordinates worker-side directive ordering
     gboolean directives_pending;  // A directive send is outstanding for this generation
     guint64  generation;          // Changes whenever active provider configuration changes
 } ProviderRuntime;
+
+/* Main thread owns worker handle, timer and job lifetime; worker owns result
+ * until done is published atomically. Cancellation/progress are atomic. */
+typedef struct {
+    struct AppContext *app;
+    gchar *filename;
+    gchar *result;
+    gint cancelled, done, completed_chunks, total_chunks;
+} FileUploadJob;
+
+typedef struct {
+    GThread *worker;
+    FileUploadJob *job;
+    GtkWidget *chooser; /* GTK main-thread ownership only */
+    guint timer;
+} FileUploadContext;
 
 typedef struct AppContext {
     ANSI_Color		ansi;				// colorize the debug messages
@@ -838,8 +1014,9 @@ typedef struct AppContext {
     ExportConfig	export_opts;			// Data export settings
     GeminiCacheState	gemini_cache;			// Smart Cache state and token tracking
     SysWidgets		gui;				// Core system GUI widgets and theme providers
-    HostDBContext hostdb;                     // Dedicated Host Analysis MariaDB worker
-    HostReportContext host_report;
+    FileUploadContext file_upload;
+    HostDBContext	hostdb;		                // Dedicated Host Analysis MariaDB worker
+    HostReportContext	host_report;
     HostAnalysisContext host_analysis;			// Subsystem for storing multiple host statistics
     RateLimiter		limiter;			// API rate-limiting structures
     LocalCommand	local;				// Shell command history cache
@@ -860,7 +1037,7 @@ typedef struct AppContext {
     TokenTracker	tokens;				// Active token consumption progress tracker
     UIComponents	ui;				// GTK menu item pointers and system toggles
     TagPayload		xml;				// XML tag wrapper configurations for AI feeds
-    IdleState		idle;			// Idle detection / automatic toggle suspension
+    IdleState		idle;				// Idle detection / automatic toggle suspension
 } AppContext;
 
 // AIThreadData threaded sending data backbone

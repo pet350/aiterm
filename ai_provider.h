@@ -9,6 +9,8 @@
 #include "gui.h"
 #include "utils.h"
 
+char *ai_provider_budget_error(const char *message);
+
 /* Send a prompt using the provider selected in app->provider_config. */
 char *ai_provider_send(AppContext *app, const char *prompt);
 

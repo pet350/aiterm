@@ -273,6 +273,7 @@ GPtrArray *auto_chunk_payload_internal(AppContext *app, const char *payload, gsi
     if (!payload || !*payload) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sAUTOCHUNK%s] %sEmpty payload; %snothing to split.%s\n",
 	    lt_pl, nml, cy, nml, yl, red, nml);
+        g_free(lt_pl); g_free(cy); g_free(yl); g_free(gr); g_free(red); g_free(nml);
         return chunks;
     }
 
@@ -297,6 +298,7 @@ GPtrArray *auto_chunk_payload_internal(AppContext *app, const char *payload, gsi
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sAUTOCHUNK%s] %sPayload [%s%zu%s] bytes fits in one chunk.%s\n",
 	    lt_pl, nml, cy, nml, gr, 
 	    red,  total, gr, nml);
+        g_free(lt_pl); g_free(cy); g_free(yl); g_free(gr); g_free(red); g_free(nml);
         return chunks;
     }
 

@@ -60,6 +60,9 @@ FILES_LIST=(
     *.xml
     Makefile*
     README.md
+    RELEASE-*.md
+    tests/*.c
+    .gitignore
     LICENSE
     *.example
     aiterm-icon.png
@@ -73,7 +76,9 @@ function MKLIST()
 {
     COUNT=0
     for X in ${FILES_LIST[@]}; do
-       ls -1 $X 2>/dev/null
+       # These are recreated during make, not part of the source release.
+       [[ "$X" == "build_id.h" || "$X" == "resources.c" ]] && continue
+       ls -1 "$X" 2>/dev/null
        ((COUNT++))
     done
     return $COUNT

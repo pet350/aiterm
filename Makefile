@@ -4,7 +4,7 @@ CC ?= gcc
 MARIADB_PKG := $(shell pkg-config --exists libmariadb && echo libmariadb || (pkg-config --exists mariadb && echo mariadb || echo mysqlclient))
 
 # Base dependencies
-PKGS = gtk+-3.0 glib-2.0 gio-2.0 vte-2.91 libcurl json-c $(MARIADB_PKG)
+PKGS = gtk+-3.0 glib-2.0 gio-2.0 vte-2.91 cairo libcurl json-c $(MARIADB_PKG)
 
 # --- Install locations ---
 # PREFIX only affects where the *binary* goes (standard convention for a
@@ -36,10 +36,10 @@ CFLAGS += $(shell pkg-config --cflags $(PKGS)) -Wall -Wno-deprecated-declaration
 # (see get_sql_init_dir() / AITERM_SQL_DIR_DEFAULT in utils.c). Runtime
 # override still works via the AITERM_SQL_DIR env var regardless of this.
 CFLAGS += -DAITERM_SQL_DIR_DEFAULT='"$(SQLDIR)"'
-LIBS   += $(shell pkg-config --libs $(PKGS)) -lpthread -lcurl -lcrypto -luuid -lnetsnmp
+LIBS   += $(shell pkg-config --libs $(PKGS)) -lpthread -lcurl -lcrypto -luuid -lnetsnmp -lm
 
-OBJ = ai_provider.o auto_chunk.o provider_manager_gui.o ai_retry.o autoexec.o commands.o config.o crypto.o export.o environment.o gemini.o gemini_cache.o gui.o help.o \
-      history_manager_gui.o host_db.o host_trends.o host_analyzer.o host_report.o host_analysis.o host_analysis_gui.o host_ssh.o host_linux_remote.o idle.o main.o menu.o noise_filter_manager_gui.o noisefilter.o openai.o \
+OBJ = file_upload_dialog.o file_upload.o chunk_budget.o ai_provider.o auto_chunk.o provider_manager_gui.o ai_retry.o autoexec.o commands.o config.o crypto.o export.o environment.o gemini.o gemini_cache.o gui.o help.o \
+      history_manager_gui.o host_policy.o host_policy_logic.o host_correlation_logic.o host_db.o host_trends.o host_chart.o host_trends_gui.o host_analyzer.o host_report.o host_analysis.o host_analysis_gui.o host_ssh.o host_linux_remote.o idle.o main.o menu.o noise_filter_manager_gui.o noisefilter.o openai.o \
       policy_dao.o policy_manager_gui.o print.o provider_keys.o ratelimit.o resources.o session_manager_gui.o \
       session_manager.o snmp_manager.o snmp_manager_gui.o status.o tee_handler.o terminal.o toggles.o \
       update.o utils.o xml_tagging.o 
@@ -49,7 +49,7 @@ TARGET = aiterm
 # *.sql files to install, evaluated at parse time relative to this Makefile
 SQL_FILES = $(wildcard db/*.sql)
 
-.PHONY: all clean install install-bin install-db install-man uninstall
+.PHONY: test-host-correlation test-host-service-events test-host-service test-host-policy test-host-policy-store all clean install install-bin install-db install-man uninstall test-host-counter test-host-report test-host-chart test-auto-chunk test-file-upload test-file-upload-dialog
 
 # 1. The DEFAULT target
 all: build_id.h $(TARGET)
@@ -73,11 +73,68 @@ $(TARGET): $(OBJ)
 
 # 5. Pattern rule for .c files
 %.o: %.c build_id.h
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+
+-include $(OBJ:.o=.d)
+
+# Optional deterministic historical SNMP counter tests (no database or device).
+test-host-counter: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_host_counter tests/test_host_counter.c host_trends.c $(shell pkg-config --libs glib-2.0) -lm
+	./tests/test_host_counter
+
+# Deterministic report scheduler tests with mocked DB/provider callbacks.
+test-host-report: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_host_report tests/test_host_report.c $(shell pkg-config --libs glib-2.0) -lpthread
+	./tests/test_host_report
+
+# Cairo rendering and discontinuity/hover tests; no display or database needed.
+test-host-chart: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_host_chart tests/test_host_chart.c host_chart.c host_trends.c $(shell pkg-config --libs glib-2.0 cairo) -lm
+	./tests/test_host_chart
+
+# Pure C chunk planning tests (no network or GTK needed).
+test-auto-chunk:
+	$(CC) -std=c11 -Wall -Wextra -Werror -o tests/test_auto_chunk tests/test_auto_chunk.c chunk_budget.c
+	./tests/test_auto_chunk
+
+# Worker lifecycle tests with mocked provider and GUI callbacks.
+test-file-upload: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_file_upload tests/test_file_upload.c $(shell pkg-config --libs glib-2.0) -lpthread
+	./tests/test_file_upload
+
+# Real GTK file chooser smoke test; requires a display (or xvfb-run).
+test-file-upload-dialog: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_file_upload_dialog tests/test_file_upload_dialog.c file_upload_dialog.c $(shell pkg-config --libs gtk+-3.0)
+	./tests/test_file_upload_dialog
+
+# Pure C availability rules; no GTK, GLib or MariaDB dependencies.
+test-host-policy:
+	$(CC) -std=c11 -Wall -Wextra -Werror -o tests/test_host_policy tests/test_host_policy.c host_policy_logic.c
+	./tests/test_host_policy
+
+# Pure C service/maintenance decision tests.
+test-host-service:
+	$(CC) -std=c11 -Wall -Wextra -Werror -o tests/test_host_service tests/test_host_service.c host_policy_logic.c
+	./tests/test_host_service
+
+# Real analyzer batch/transition test with mocked DB and policy callbacks.
+test-host-service-events: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_host_service_events tests/test_host_service_events.c host_policy_logic.c host_correlation_logic.c $(shell pkg-config --libs glib-2.0) -lpthread -lm
+	./tests/test_host_service_events
+
+# Real GLib persistence and evidence integration; temporary isolated config.
+test-host-policy-store: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_host_policy_store tests/test_host_policy_store.c host_policy.c host_policy_logic.c $(shell pkg-config --libs glib-2.0) -lpthread
+	./tests/test_host_policy_store
+
+# Standalone bounded correlation tests (no GTK/DB/provider needed).
+test-host-correlation:
+	$(CC) -std=c11 -Wall -Wextra -Werror -o tests/test_host_correlation tests/test_host_correlation.c host_correlation_logic.c
+	./tests/test_host_correlation
 
 # 6. Clean rule
 clean:
-	rm -fv *.o $(TARGET) resources.c build_id.h
+	rm -fv tests/test_host_correlation tests/test_host_service_events tests/test_host_service tests/test_host_policy tests/test_host_policy_store *.o *.d $(TARGET) resources.c build_id.h tests/test_host_counter tests/test_host_report tests/test_host_chart tests/test_auto_chunk tests/test_file_upload tests/test_file_upload_dialog
 
 # 7. Install the binary to $(DESTDIR)$(BINDIR)
 install-bin: $(TARGET)

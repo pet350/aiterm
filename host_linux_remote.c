@@ -100,6 +100,7 @@ static void finished(AppContext *app, const HostSSHResult *result, gpointer data
             h->source_flags |= HOST_COLLECTOR_SSH;
             h->remote_linux_collected_at = time(NULL);
             h->remote_linux_result = ok ? HOST_COLLECT_OK : HOST_COLLECT_ERROR;
+            h->remote_linux_live = TRUE;
             h->remote_linux_in_flight = FALSE;
             if (ok) h->remote_linux_last_success = h->remote_linux_collected_at;
             if (ok) {

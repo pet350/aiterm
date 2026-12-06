@@ -49,6 +49,7 @@ void on_tab_close_clicked(GtkButton *button, gpointer user_data);
 void add_terminal_tab(AppContext *app);
 void update_snmp_ticker_payload(AppContext *app, const char *payload_summary);
 void on_send_button_clicked(GtkButton *button, gpointer user_data);
+void upload_event_trace(GtkWidget *widget, GdkEvent *event, gpointer data);
 
 // Boolean function Prototypes
 gboolean scroll_ai_pane_to_bottom(AppContext *app);

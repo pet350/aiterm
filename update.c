@@ -125,7 +125,7 @@ gboolean update_gui_with_response(gpointer data) {
     if (!rd) return FALSE;
 
     if (rd->response_text) {
-        if (strncmp(rd->response_text, "API ERROR:", 10) == 0) {
+        if ((g_str_has_prefix(rd->response_text, "API_ERROR:") || g_str_has_prefix(rd->response_text, "API ERROR:"))) {
             // Display errors in Debian Red
             append_ai_text(rd->app, "System: ", "system_tag");
             append_ai_text(rd->app, rd->response_text, "body_tag");
@@ -424,7 +424,7 @@ void on_input_activate(GtkEntry *entry, gpointer data) {
     time_t now = time(NULL);
     if (now - last_request_time < 2) {
         write_to_ai_pane(app, "System: ", "Wait 2 seconds...", "cmd_tag", "cmd_tag");
-        g_atomic_int_set(&app->sys.is_processing, 0);
+        /* This path has not reserved the AI slot. Never clear another job. */
         g_free(cleaned_text);
         return;
     }
@@ -542,6 +542,7 @@ void on_input_activate(GtkEntry *entry, gpointer data) {
 void update_status_label(AppContext *app, const char *status) {
     if (app && app->gui.status_label) {
         gtk_label_set_text(GTK_LABEL(app->gui.status_label), status);
+        gtk_widget_set_tooltip_text(app->gui.status_label, status);
     }
 }
 

@@ -15,6 +15,8 @@
 #include "gemini.h"  // <--- Ensure this exists and is included
 #include "utils.h"
 #include "auto_chunk.h"
+#include "chunk_budget.h"
+#include "file_upload.h"
 #include "xml_tagging.h"
 #include "ai_provider.h"
 
@@ -39,6 +41,7 @@ static char *openai_http_single_attempt(const char *payload,
         return NULL;
 
     struct MemoryStruct chunk = { malloc(1), 0 };
+    if (chunk.memory) chunk.memory[0] = '\0';
     CURL *curl_handle = curl_easy_init();
 
     if (!curl_handle) {
@@ -80,6 +83,11 @@ static char *openai_http_single_attempt(const char *payload,
     curl_easy_setopt(curl_handle, CURLOPT_TIMEOUT, 30L);
     curl_easy_setopt(curl_handle, CURLOPT_TCP_KEEPALIVE, 1L);
 
+    if (file_upload_worker_active()) {
+        curl_easy_setopt(curl_handle, CURLOPT_NOPROGRESS, 0L);
+        curl_easy_setopt(curl_handle, CURLOPT_XFERINFOFUNCTION, file_upload_curl_progress);
+    }
+    curl_easy_setopt(curl_handle, CURLOPT_NOSIGNAL, 1L);
     CURLcode res = curl_easy_perform(curl_handle);
 
     if (res == CURLE_OK) {
@@ -100,7 +108,10 @@ static char *openai_http_single_attempt(const char *payload,
 }
 
 static char* send_to_openai_ex_types_internal(AppContext *app, const char *prompt, const char *terminal_context, gboolean include_history, TagType prompt_type, TagType context_type, gboolean include_directives) {
-    if (!app || !prompt) return NULL;
+    if (!app || !prompt || file_upload_cancelled()) return NULL;
+    gsize cap = chunk_context_capacity(auto_chunk_request_budget(app), strlen(prompt), include_history);
+    if (!cap || (terminal_context && strlen(terminal_context) > cap))
+        return ai_provider_budget_error("OpenAI-compatible direct request exceeds the planned context budget.");
 
     char *lt_pl   = g_strdup(app->ansi.lt_purple);
     char *cy      = g_strdup(app->ansi.cyan);
@@ -139,28 +150,11 @@ static char* send_to_openai_ex_types_internal(AppContext *app, const char *promp
      * messages_array.  Gamma-4 budgets the complete logical request first.
      */
     const gsize request_budget = auto_chunk_request_budget(app);
-    const gsize fixed_budget = strlen(prompt) + 1024;
-    gsize available_budget = request_budget > fixed_budget
-                           ? request_budget - fixed_budget : 0;
+    const gsize fixed_budget = strlen(prompt) + 1536U;
+    const gsize available_budget = request_budget - fixed_budget;
     const gsize context_len = terminal_context ? strlen(terminal_context) : 0;
-
-    /* Prefer current terminal/TEE data, while reserving up to 25%% for history. */
-    gsize terminal_budget = context_len;
-    const gsize terminal_cap = (available_budget * 3) / 4;
-    if (terminal_budget > terminal_cap)
-        terminal_budget = terminal_cap;
-
-    gsize history_budget = available_budget > terminal_budget
-                         ? available_budget - terminal_budget : 0;
-    if (history_budget > 12000U)
-        history_budget = 12000U;
-
-    /* If the terminal payload is small, give unused space back to history. */
-    if (context_len < terminal_cap) {
-        gsize spare = terminal_cap - context_len;
-        gsize expanded = history_budget + spare;
-        history_budget = expanded > 12000U ? 12000U : expanded;
-    }
+    const gsize terminal_budget = context_len;
+    gsize history_budget = include_history ? MIN(12000U, available_budget - context_len) : 0;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sAUTOCHUNK%s] %sprovider=[%s%s%s] request_budget=[%s%zu%s] fixed=[%s%zu%s] history_budget=[%s%zu%s] terminal_budget=[%s%zu%s]%s\n",
 		lt_pl, nml, cy, nml, gr,
@@ -173,52 +167,14 @@ static char* send_to_openai_ex_types_internal(AppContext *app, const char *promp
     if (include_history)
         load_history_to_api(app, messages_array, history_budget);
 
-    if (terminal_context && *terminal_context && terminal_budget > 0) {
-        DEBUG_PRINT("[ %sDEBUG%s ]: [%sOPENAI%s] %sterminal_context=[%s%zu%s] bytes%s\n", 
-		lt_pl, nml, cy, nml, gr, 
-		red, context_len, gr, nml);
-
-        GPtrArray *context_chunks = auto_chunk_payload_with_limit(app, terminal_context, terminal_budget);
-        guint chunk_count = context_chunks ? context_chunks->len : 0;
-
-        DEBUG_PRINT("[ %sDEBUG%s ]: [%sAUTOCHUNK%s] %sOpenAI-compatible context requires [%s%u%s] chunk(s) at [%s%zu%s] byte request budget.%s\n",
-		lt_pl, nml, cy, nml, gr,
-                red, chunk_count, gr, 
-		red, terminal_budget, gr, nml);
-
-        /* A single request still receives one bounded chunk.  Oversized captures
-         * are handled one level above this function by the provider orchestration
-         * layer, which sends every chunk through a separate ingestion pass and
-         * then performs one final synthesis request. */
-        if (context_chunks && context_chunks->len > 0) {
-            const char *chunk_text = g_ptr_array_index(context_chunks, 0);
-            char *wrapped_context = xml_wrap_with_type(
-                app, chunk_text ? chunk_text : "", context_type);
-            struct json_object *context_msg = json_object_new_object();
-            json_object_object_add(context_msg, "role", json_object_new_string("user"));
-
-            char *context_prompt = g_strdup_printf(
-                "AITERM TERMINAL/TEE CONTEXT (request chunk 1 of %u):\n"
-                "----- BEGIN TERMINAL CONTEXT -----\n%s\n----- END TERMINAL CONTEXT -----",
-                chunk_count, wrapped_context ? wrapped_context : "");
-
-            json_object_object_add(context_msg, "content",
-                                   json_object_new_string(context_prompt));
-            json_object_array_add(messages_array, context_msg);
-            g_free(context_prompt);
-            g_free(wrapped_context);
-        }
-
-        if (chunk_count > 1)
-            DEBUG_PRINT("[ %sDEBUG%s ]: [%sAUTOCHUNK%s] %sDirect OpenAI-compatible request is bounded to chunk %s1/%u%s; provider orchestration handles remaining chunks.%s\n",
-		lt_pl, nml, cy, nml, gr, 
-                red, chunk_count, gr, nml);
-
-        if (context_chunks)
-            g_ptr_array_unref(context_chunks);
-    } else {
-        DEBUG_PRINT("[ %sDEBUG%s ]: [%sOPENAI%s] %sterminal_context=[%s0%s] bytes or no remaining request budget%s\n",
-		lt_pl, nml, cy, nml, gr, red, gr, nml);
+    if (terminal_context && *terminal_context) {
+        char *wrapped_context = xml_wrap_with_type(app, terminal_context, context_type);
+        struct json_object *context_msg = json_object_new_object();
+        json_object_object_add(context_msg, "role", json_object_new_string("user"));
+        char *context_prompt = g_strdup_printf("AITERM %s CONTEXT (source data):\n%s", context_type == TAG_FILE ? "FILE" : "TERMINAL", wrapped_context ? wrapped_context : "");
+        json_object_object_add(context_msg, "content", json_object_new_string(context_prompt));
+        json_object_array_add(messages_array, context_msg);
+        g_free(context_prompt); g_free(wrapped_context);
     }
 
     // Current user prompt

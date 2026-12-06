@@ -33,6 +33,7 @@ gboolean execute_command(AppContext *app, const char *input);
 
 void cmd_show_queue_wrapper(AppContext *app, const char *args);
 void cmd_force_snmp_flush(AppContext *app, const char *args);
+void cmd_file_upload(AppContext *app, const char *args);
 void dump_raw_snmp_payload_to_ai_wrapper(AppContext *app, const char *args);
 void cmd_snmp_manager_wrapper(AppContext *app, const char *args);
 void cmd_close_snmp_manager_wrapper(AppContext *app, const char *args);
