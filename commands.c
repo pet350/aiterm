@@ -1,4 +1,5 @@
 #include "host_analyzer.h"
+#include "file_upload.h"
 // Part of aiterm project
 // commands.c
 // Local command handler / Registry / Wrappers
@@ -39,10 +40,12 @@
 #include "terminal.h"
 #include "provider_keys.h"
 #include "host_analysis.h"
+#include "host_policy.h"
 #include "host_report.h"
 #include "host_ssh.h"
 #include "host_linux_remote.h"
 #include "host_db.h"
+#include "host_trends_gui.h"
 
 extern const char* HIGHLIGHT_STRING;
 extern const char* GENERAL_DIRECTIVES;
@@ -521,11 +524,26 @@ static void cmd_hosts_history(AppContext *app, const char *args)
     g_strfreev(words);
 }
 
+static void cmd_hosts_charts(AppContext *app,const char *args)
+{
+    gchar *pattern=g_strdup(args?args:"");
+    g_strstrip(pattern);
+    if (strlen(pattern)>=sizeof(((HostDetails *)0)->hostname) || strpbrk(pattern," \t\r\n"))
+        write_to_ai_pane(app,"Host charts: ","Usage: /hosts charts [hostname/glob]\n","system_tag","body_tag");
+    else host_trends_manager_show_host(app,*pattern?pattern:NULL);
+    g_free(pattern);
+}
+
 static void cmd_hosts_trends(AppContext *app,const char *args)
 {
     gchar **words=g_strsplit_set(args?args:""," \t\r\n",-1);
     const char *tokens[3]={0}; guint n=0;
-    for (guint i=0;words[i] && n<3;i++) if (*words[i]) tokens[n++]=words[i];
+    gboolean snmp=FALSE, first=TRUE;
+    for (guint i=0;words[i] && n<3;i++) if (*words[i]) {
+        if (first && !g_ascii_strcasecmp(words[i],"snmp")) snmp=TRUE;
+        else tokens[n++]=words[i];
+        first=FALSE;
+    }
     guint hours=24;
     gboolean valid=n<3;
     if (n==2) {
@@ -535,12 +553,70 @@ static void cmd_hosts_trends(AppContext *app,const char *args)
         for (guint i=0;i<G_N_ELEMENTS(windows);i++) if (!strcmp(tokens[1],windows[i])) { hours=durations[i]; valid=TRUE; break; }
     }
     if (!valid || (n && strlen(tokens[0])>=sizeof(((HostDetails *)0)->hostname)))
-        write_to_ai_pane(app,"Host trends: ","Usage: /hosts trends [hostname/glob] [1h|6h|24h|7d|30d]\n","system_tag","body_tag");
+        write_to_ai_pane(app,"Host trends: ","Usage: /hosts trends [snmp] [hostname/glob] [1h|6h|24h|7d|30d]\n","system_tag","body_tag");
     else {
-        host_db_query_trends(app,n?tokens[0]:"*",hours,history_to_ai,NULL);
+        if (snmp) host_db_query_snmp_trends(app,n?tokens[0]:"*",hours,history_to_ai,NULL);
+        else host_db_query_trends(app,n?tokens[0]:"*",hours,history_to_ai,NULL);
         write_to_ai_pane(app,"Host trends: ","Historical query queued.\n","system_tag","body_tag");
     }
     g_strfreev(words);
+}
+
+static void cmd_hosts_policy(AppContext *app,const char *args)
+{
+    gchar **words=NULL; gint n=0; GError *error=NULL; gchar *message=NULL;
+    gchar *arg=g_strdup(args?args:"");g_strstrip(arg);
+    if(!*arg || !strcmp(arg,"list")) message=host_policy_list(app);
+    else if(g_shell_parse_argv(arg,&n,&words,&error)) {
+        if(n==2 && !strcmp(words[0],"show")) message=host_policy_describe(app,words[1]);
+        else if(n==4 && !strcmp(words[0],"set")) {
+            if(host_policy_set(app,words[1],words[2],words[3],&error)) message=g_strdup("Host policy saved.\n");
+        } else if(n==2 && !strcmp(words[0],"remove")) {
+            if(host_policy_remove(app,words[1],&error)) message=g_strdup("Host policy removed; defaults restored.\n");
+        }
+    }
+    if(!message) message=error?g_strdup_printf("Host policy: %s\n",error->message):g_strdup("Usage: /hosts policy list | show HOST | set HOST ROLE EXPECTATION | remove HOST\nRoles: unspecified, server, workstation, router, switch, firewall, hypervisor, storage, domain-controller, access-point, printer, other\nExpectations: unspecified, always, intermittent, unmanaged\n");
+    write_to_ai_pane(app,"Hosts: ",message,"system_tag","body_tag");
+    g_clear_error(&error);g_strfreev(words);g_free(arg);g_free(message);
+}
+
+static void cmd_hosts_service(AppContext *app,const char *args)
+{
+    gchar *arg=g_strdup(args?args:"");g_strstrip(arg);
+    gchar **words=NULL,*message=NULL;gint n=0;GError *error=NULL;
+    if(!*arg || !strcmp(arg,"list"))message=host_service_list(app,NULL);
+    else if(g_shell_parse_argv(arg,&n,&words,&error)) {
+        if(n==2 && !strcmp(words[0],"list"))message=host_service_list(app,words[1]);
+        else if(n==4 && !strcmp(words[0],"set")) {
+            if(host_service_set(app,words[1],words[2],words[3],&error))message=g_strdup("Service policy saved.\n");
+        } else if(n==3 && !strcmp(words[0],"remove")) {
+            if(host_service_set(app,words[1],words[2],NULL,&error))message=g_strdup("Service policy removed; normal default restored.\n");
+        }
+    }
+    if(!message)message=error?g_strdup_printf("Service policy: %s\n",error->message):g_strdup("Usage: /hosts service list [HOST] | set HOST UNIT critical|high|normal|low|ignored | remove HOST UNIT\n");
+    write_to_ai_pane(app,"Hosts: ",message,"system_tag","body_tag");g_free(message);g_free(arg);g_strfreev(words);g_clear_error(&error);
+}
+static void cmd_hosts_maintenance(AppContext *app,const char *args)
+{
+    gchar *arg=g_strdup(args?args:"");g_strstrip(arg);
+    gchar **words=NULL,*message=NULL;gint n=0;GError *error=NULL;
+    if(!*arg || !strcmp(arg,"list"))message=host_maintenance_list(app,NULL);
+    else if(g_shell_parse_argv(arg,&n,&words,&error)) {
+        if(n==2 && (!strcmp(words[0],"show")||!strcmp(words[0],"list")))message=host_maintenance_list(app,words[1]);
+        else if(n==2 && !strcmp(words[0],"clear")) {
+            if(host_maintenance_clear(app,words[1],&error))message=g_strdup("Maintenance cleared.\n");
+        } else if((n==3||n==4) && !strcmp(words[0],"start")) {
+            gchar *end=NULL;guint64 minutes=g_ascii_strtoull(words[2],&end,10);gint64 now=time(NULL);
+            if(g_ascii_isdigit(words[2][0]) && end!=words[2] && !*end && minutes>=1 && minutes<=43200 &&
+                host_maintenance_set(app,words[1],now,now+(gint64)minutes*60,n==4?words[3]:"",&error))message=g_strdup("Maintenance window saved.\n");
+        } else if((n==4||n==5) && !strcmp(words[0],"schedule")) {
+            gint64 start,end;
+            if(host_maintenance_parse_utc(words[2],&start)&&host_maintenance_parse_utc(words[3],&end)&&
+                host_maintenance_set(app,words[1],start,end,n==5?words[4]:"",&error))message=g_strdup("Maintenance window saved.\n");
+        }
+    }
+    if(!message)message=error?g_strdup_printf("Maintenance: %s\n",error->message):g_strdup("Usage: /hosts maintenance list | show HOST | start HOST MINUTES [quoted reason] | schedule HOST START_UTC END_UTC [quoted reason] | clear HOST\nMinutes: 1..43200; UTC format: YYYY-MM-DDTHH:MM:SSZ\n");
+    write_to_ai_pane(app,"Hosts: ",message,"system_tag","body_tag");g_free(message);g_free(arg);g_strfreev(words);g_clear_error(&error);
 }
 
 static void cmd_hosts_analyzer(AppContext *app, const char *args)
@@ -559,6 +635,14 @@ static void cmd_hosts_events(AppContext *app, const char *args)
     if (!strcmp(a,"clear")) { host_analyzer_clear(app); r=g_strdup("In-memory events cleared; database history retained.\n"); }
     else r=host_analyzer_events(app,a);
     write_to_ai_pane(app,"Hosts: ",r,"system_tag","body_tag"); g_free(r); g_free(a);
+}
+
+static void cmd_hosts_correlate(AppContext *app,const char *args)
+{
+    gchar *pattern=g_strdup(args?args:"");g_strstrip(pattern);
+    gchar *result=host_analyzer_correlations(app,pattern);
+    write_to_ai_pane(app,"Host Correlation: ",result,"system_tag","body_tag");
+    g_free(result);g_free(pattern);
 }
 
 static void cmd_hosts_analyze(AppContext *app,const char *args)
@@ -619,11 +703,16 @@ static CommandRegistry registry[] = {
     {"help", "Display this dynamic help menu", handle_help_wrapper},
     {"history", "Display mysql history", handle_history_wrapper},
     {"hosts report", "AI reporting status or immediate report", cmd_hosts_report},
+    {"hosts service", "Manage exact systemd service criticality (list/set/remove)", cmd_hosts_service},
+    {"hosts maintenance", "Manage maintenance windows (list/show/start/schedule/clear)", cmd_hosts_maintenance},
+    {"hosts policy", "Manage host roles and expected availability (list/show/set/remove)", cmd_hosts_policy},
     {"hosts analyzer", "Local analyzer status/start/stop/run", cmd_hosts_analyzer},
     {"hosts analyze", "Queue read-only AI host analysis [hostname/glob]", cmd_hosts_analyze},
+    {"hosts correlate", "Show recent cross-host event candidates [hostname/glob]", cmd_hosts_correlate},
     {"hosts events", "List or clear local analyzer events [hostname/glob]", cmd_hosts_events},
     {"hosts db", "Host Analysis database status and retention cleanup", cmd_hosts_db},
-    {"hosts trends", "Historical resource statistics [hostname/glob] [1h|6h|24h|7d|30d]", cmd_hosts_trends},
+    {"hosts charts", "Open native Host Trends Manager [hostname/glob]", cmd_hosts_charts},
+    {"hosts trends", "Historical resource or SNMP counter rates [snmp] [hostname/glob] [1h|6h|24h|7d|30d]", cmd_hosts_trends},
     {"hosts history", "Query stored Host Analysis SSH history", cmd_hosts_history},
     {"hosts ssh schedule", "Manage explicitly opted-in SSH collection hosts (add/remove/list)", cmd_hosts_ssh_schedule},
     {"hosts ssh collect", "Collect remote Linux telemetry over SSH", cmd_hosts_ssh_collect},
@@ -674,6 +763,9 @@ static CommandRegistry registry[] = {
     {"provider", "Display AI provider [OpenAI/Gemini]", handle_provider_wrapper},
     {"ratelimit", "Toggle Raate Limiting (on/off/status)", cmd_toggle_ratelimit},
     {"reset db", "Reset database connection", cmd_reset_db_connect},
+    {"upload file", "Upload a file for AI analysis", cmd_file_upload},
+    {"upload status", "Show file analysis progress", file_upload_status},
+    {"upload cancel", "Cancel active file analysis", file_upload_cancel},
     {"reset state", "Reeset current AI state back to ready", handle_reset_state_wrapper},
     {"retry times", "Set the number of time to Autorety", cmd_set_retry_times}, 
     {"retry delay", "Set the delay between retries", cmd_set_retry_delay},
@@ -855,6 +947,11 @@ void cmd_show_queue_wrapper(AppContext *app, const char *args) {
 
 void provider_keys_show_wrapper(AppContext *app, const char *args) {
     provider_keys_show(app);
+}
+
+void cmd_file_upload(AppContext *app, const char *args) {
+    (void)args;
+    file_upload_show_chooser(app);
 }
 
 void display_dynamic_help(AppContext *app) {
@@ -1074,6 +1171,7 @@ void handle_list_models_wrapper(AppContext *app, const char *args) {
 }
 
 void handle_reset_state_wrapper(AppContext *app, const char *args) {
+    if (app->file_upload.job) { file_upload_cancel(app, NULL); return; }
     if(app->host_report.in_flight) { write_to_ai_pane(app,"Host Report: ","Wait for the active host report before resetting AI state.","system_tag","body_tag"); return; }
     char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
     char *cy      = g_strdup(global_app->ansi.cyan);
@@ -1117,6 +1215,7 @@ void handle_version_wrapper(AppContext *app, const char *args) {
 }
 
 void handle_load_config_wrapper(AppContext *app, const char *args) {
+    if (app->file_upload.job) { write_to_ai_pane(app, "System: ", "Finish or cancel file analysis before reloading configuration.", "system_tag", "body_tag"); return; }
     write_to_ai_pane(app, "System: ", "Loaded settings from configuration file", "system_tag", "ai_tag");
     ai_provider_config_lock(app);
     load_config(app);

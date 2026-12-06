@@ -12,6 +12,7 @@
 // October 2026
 
 #include <string.h>
+#include <mariadb/errmsg.h>
 #include "host_db.h"
 #include "host_trends.h"
 #include <math.h>
@@ -20,22 +21,94 @@
 #include "gui.h"
 #include "update.h"
 
+/* Bound retained jobs (each contains a full HostDetails snapshot). No disk spool. */
+#define HOST_DB_MAX_PENDING 1024u
+#define HOST_DB_RETRY_MIN 5u
+#define HOST_DB_RETRY_MAX 60u
+
+#define HOSTDB_DEBUG(color, fmt, ...) \
+    DEBUG_PRINT("[ %sDEBUG%s ]: [%sHOSTDB%s] %s" fmt "%s\n", \
+        global_app->ansi.lt_purple, global_app->ansi.normal, \
+        global_app->ansi.cyan, global_app->ansi.normal, \
+        global_app->ansi.color, ##__VA_ARGS__, global_app->ansi.normal)
+
+static void trends_reply(AppContext *app, const HostDBJob *job, gchar *message);
+
+static void chart_reply(AppContext *,const HostDBJob *,HostChartResult *,gchar *);
+
+static gboolean is_read_job(const HostDBJob *job)
+{
+    return job->type == DB_HISTORY_QUERY || job->type == DB_TRENDS_QUERY ||
+           job->type == DB_SNMP_TRENDS_QUERY;
+}
+
+static gboolean is_write_job(const HostDBJob *job)
+{
+    return job->type == DB_SCHEDULE || job->type == DB_TIMING ||
+           job->type == DB_SAMPLE || job->type == DB_COLLECTION ||
+           job->type == DB_OBSERVATION;
+}
+
 static void free_job(HostDBJob *job)
 {
     if (job) { g_free(job->payload); g_free(job); }
 }
 
-static void queue_job(AppContext *app, HostDBJob *job)
+/* Callbacks must run on GTK's main loop, never inline on the DB worker.
+ * Keep source references so shutdown can cancel undelivered replies. */
+static void post_reply(AppContext *app, GSourceFunc callback, gpointer data,
+                       GDestroyNotify destroy)
 {
-    if (!app || !job || !app->hostdb.queue) { free_job(job); return; }
     HostDBContext *db = &app->hostdb;
+    GSource *source = g_idle_source_new();
+    g_source_set_callback(source, callback, data, destroy);
     g_mutex_lock(&db->mutex);
-    gboolean running = db->running;
-    if (running) g_async_queue_push(db->queue, job);
+    if (db->running) {
+        for (guint i = db->reply_sources->len; i > 0; i--) {
+            GSource *old = g_ptr_array_index(db->reply_sources, i - 1);
+            if (g_source_is_destroyed(old))
+                g_ptr_array_remove_index_fast(db->reply_sources, i - 1);
+        }
+        g_ptr_array_add(db->reply_sources, g_source_ref(source));
+        g_source_attach(source, NULL);
+    } else g_source_destroy(source);
     g_mutex_unlock(&db->mutex);
-    if (!running) free_job(job);
+    g_source_unref(source);
 }
 
+static void queue_job(AppContext *app, HostDBJob *job)
+{
+    if (!app || !job || !app->hostdb.queue) {
+        /* Public read commands are submitted on the GTK main thread. */
+        if (app && job && job->chart_callback)
+            job->chart_callback(app, NULL, "Host database unavailable.", job->callback_data);
+        else if (app && job && is_read_job(job) && job->report_callback)
+            job->report_callback(app, "Host database unavailable.\n", job->callback_data);
+        free_job(job);
+        return;
+    }
+    HostDBContext *db = &app->hostdb;
+    g_mutex_lock(&db->mutex);
+    gboolean accepted = db->running && db->pending_jobs < HOST_DB_MAX_PENDING;
+    if (job->type == DB_SCHEDULE && !db->restore_complete && db->running)
+        g_hash_table_add(db->schedule_overrides, g_ascii_strdown(job->host.hostname, -1));
+    if (accepted) {
+        db->pending_jobs++;
+        g_async_queue_push(db->queue, job);
+    } else {
+        db->jobs_rejected++;
+        if (db->jobs_rejected == 1 || db->jobs_rejected % 256 == 0)
+            HOSTDB_DEBUG(red, "Queue full/stopped; rejected jobs=%" G_GUINT64_FORMAT, db->jobs_rejected);
+    }
+    g_mutex_unlock(&db->mutex);
+    if (!accepted) {
+        if (job->chart_callback)
+            job->chart_callback(app, NULL, "Host database queue full or stopped. Try again later.", job->callback_data);
+        else if (is_read_job(job) && job->report_callback)
+            job->report_callback(app, "Host database queue full or stopped. Try again later.\n", job->callback_data);
+        free_job(job);
+    }
+}
 
 /* All strings are copied before queueing; no collector lock is held by SQL. */
 static void save_observation(AppContext *app, const char *hostname,
@@ -90,10 +163,19 @@ void host_db_save_local(AppContext *app, const HostDetails *h)
 
 void host_db_save_snmp(AppContext *app, const HostSnmpObservation *o)
 {
+    /* A failed poll must not overwrite a successful historical observation
+     * using that observation's old timestamp. */
+    if (!o->sample_valid) return;
     struct json_object *obj = json_object_new_object();
     json_object_object_add(obj, "oid", json_object_new_string(o->oid));
     json_object_object_add(obj, "label", json_object_new_string(o->label));
     json_object_object_add(obj, "value", json_object_new_string(o->value));
+    json_object_object_add(obj, "counter_bits", json_object_new_int(o->counter_bits));
+    if (o->counter_bits) {
+        char value[32];
+        g_snprintf(value, sizeof(value), "%" G_GUINT64_FORMAT, o->counter_value);
+        json_object_object_add(obj, "counter_value", json_object_new_string(value));
+    }
     save_observation(app, o->target, "snmp", o->oid, o->sampled_at, TRUE, obj);
 }
 
@@ -138,6 +220,7 @@ void host_db_save_collection_result(AppContext *app, const HostDetails *host,
 }
 
 static gboolean query(MYSQL *conn, const char *sql);
+static MYSQL_RES *store_result(MYSQL *conn);
 static gchar *esc(MYSQL *conn, const char *value);
 
 /* Zeta-3: read-only history reports and bounded retention, serialized by the
@@ -168,14 +251,30 @@ gchar *host_db_format_status(AppContext *app)
     if (!app || !app->hostdb.queue) return g_strdup("Host database not initialized.\n");
     HostDBContext *db = &app->hostdb;
     g_mutex_lock(&db->mutex);
+    gint64 retry = MAX((gint64)0, db->next_retry_us - g_get_monotonic_time());
     gchar *result = g_strdup_printf(
-        "Host DB: %s\nRestoration: %s\nJobs processed: %" G_GUINT64_FORMAT
-        "\nJobs failed: %" G_GUINT64_FORMAT "\nPending jobs: %d\n"
-        "Persistence: SSH, local Linux, systemd, SNMP\n"
+        "Host DB: %s (last known state)\nRestoration: %s\n"
+        "Jobs processed: %" G_GUINT64_FORMAT "\nJobs failed: %" G_GUINT64_FORMAT
+        "\nPending jobs: %u / %u (deferred: %u)\n"
+        "Jobs rejected: %" G_GUINT64_FORMAT "\nJobs retried after disconnect: %" G_GUINT64_FORMAT
+        "\nJobs dropped during shutdown: %" G_GUINT64_FORMAT
+        "\nConnection attempts: %" G_GUINT64_FORMAT
+        "\nConnections established: %" G_GUINT64_FORMAT
+        "\nSuccessful reconnects: %" G_GUINT64_FORMAT
+        "\nConnection losses: %" G_GUINT64_FORMAT
+        "\nUncertain SSH commits (not replayed): %" G_GUINT64_FORMAT
+        "\nNext reconnect in: %" G_GINT64_FORMAT "s\nLast error: %s\n"
+        "Persistence: SSH, local Linux, systemd, SNMP, analyzer\n"
         "History retention: 30 days (successful), 90 days (failed)\n",
         db->connected ? "Connected" : "Disconnected",
         db->restore_complete ? "Complete" : "Pending",
-        db->jobs_processed, db->jobs_failed, g_async_queue_length(db->queue));
+        db->jobs_processed, db->jobs_failed, db->pending_jobs, HOST_DB_MAX_PENDING,
+        db->deferred_jobs, db->jobs_rejected, db->jobs_retried, db->jobs_dropped,
+        db->connect_attempts, db->connections_established,
+        db->connections_established ? db->connections_established - 1 : 0,
+        db->connection_losses, db->uncertain_commits,
+        (retry + G_USEC_PER_SEC - 1) / G_USEC_PER_SEC,
+        db->last_error[0] ? db->last_error : "None");
     g_mutex_unlock(&db->mutex);
     return result;
 }
@@ -184,18 +283,88 @@ static gboolean report_on_main(gpointer data)
 {
     HostDBReport *r = data;
     if (r->callback) r->callback(r->app, r->report, r->user_data);
+    return G_SOURCE_REMOVE;
+}
+
+static void free_report(gpointer data)
+{
+    HostDBReport *r = data;
     g_free(r->report);
     g_free(r);
-    return G_SOURCE_REMOVE;
 }
 
 /* Historical load foundation: separate local and SSH series, no failed samples. */
 static void trends_reply(AppContext *app,const HostDBJob *job,gchar *message)
 {
+    if (job->chart_callback) { chart_reply(app,job,NULL,message); return; }
     HostDBReport *r=g_new0(HostDBReport,1);
     r->app=app; r->report=message; r->callback=job->report_callback;
     r->user_data=job->callback_data;
-    g_main_context_invoke(NULL,report_on_main,r);
+    post_reply(app, report_on_main, r, free_report);
+}
+
+static gboolean chart_on_main(gpointer data)
+{
+    HostDBChartReply *r=data;
+    r->callback(r->app,r->result,r->error,r->user_data);
+    return G_SOURCE_REMOVE;
+}
+
+static void free_chart_reply(gpointer data)
+{
+    HostDBChartReply *r=data;
+    if (r->result) { g_ptr_array_unref(r->result->series); g_free(r->result); }
+    g_free(r->error); g_free(r);
+}
+
+static void chart_reply(AppContext *app,const HostDBJob *job,HostChartResult *result,gchar *error)
+{
+    HostDBChartReply *r=g_new0(HostDBChartReply,1);
+    r->app=app; r->result=result; r->error=error;
+    r->callback=job->chart_callback; r->user_data=job->callback_data;
+    post_reply(app,chart_on_main,r,free_chart_reply);
+}
+
+/* Transfer the actual calculated series, not formatted report text. */
+static void chart_from_series(AppContext *app,const HostDBJob *job,GHashTable *series,
+                              gboolean snmp,gboolean row_cap,gint64 end)
+{
+    HostChartResult *result=g_new0(HostChartResult,1);
+    result->series=g_ptr_array_new_with_free_func(host_trend_series_free);
+    result->hours=job->hours; result->end=end; result->row_cap=row_cap;
+    GList *keys=g_hash_table_get_keys(series);
+    keys=g_list_sort(keys,(GCompareFunc)g_strcmp0);
+    for (GList *l=keys;l;l=l->next) {
+        HostCounterTrend *c=snmp?g_hash_table_lookup(series,l->data):NULL;
+        HostTrendSeries *t=snmp?c->rates:g_hash_table_lookup(series,l->data);
+        if (snmp && !c->samples) continue;
+        if (result->series->len>=256) { result->series_cap=TRUE; break; }
+        if (snmp) {
+            t->label=g_strdup(c->label); t->counter_bits=c->bits;
+            t->counter_samples=c->samples; t->counter_wraps=c->wraps;
+            t->counter_decreases=c->decreases; t->counter_gaps=c->gaps;
+            t->counter_invalid=c->invalid; t->counter_type_changes=c->type_changes;
+            t->covered_seconds=c->covered_seconds;
+            t->weighted_mean=c->covered_seconds?c->total_delta/c->covered_seconds:0;
+            c->rates=NULL; /* transfer ownership */
+        } else {
+            g_hash_table_steal(series,l->data); g_free(l->data);
+        }
+        g_ptr_array_add(result->series,t);
+    }
+    g_list_free(keys); g_hash_table_destroy(series);
+    chart_reply(app,job,result,NULL);
+}
+
+void host_db_query_chart(AppContext *app,const char *pattern,guint hours,gboolean snmp,
+                         HostDBChartCallback callback,gpointer data)
+{
+    if (!callback) return;
+    HostDBJob *job=g_new0(HostDBJob,1);
+    job->type=snmp?DB_SNMP_TRENDS_QUERY:DB_TRENDS_QUERY;
+    g_strlcpy(job->host.hostname,pattern?pattern:"*",sizeof(job->host.hostname));
+    job->hours=CLAMP(hours,1,720); job->chart_callback=callback; job->callback_data=data;
+    queue_job(app,job);
 }
 
 static gboolean trend_number(const char *str, double *v)
@@ -214,47 +383,61 @@ static void trend_sample(GHashTable *series, MYSQL_ROW row, const char *metric, 
     host_trend_add(t,g_ascii_strtoll(row[2],NULL,10),value);
 }
 
-static gboolean trends_query(AppContext *app, MYSQL *conn,const HostDBJob *job)
+static gchar *trend_filter(MYSQL *conn, const char *pattern)
 {
     /* Translate GLib glob to SQL LIKE, escaping SQL wildcard characters. */
     GString *like=g_string_new(NULL);
-    for (const char *p=job->host.hostname; *p; p++) {
+    for (const char *p=pattern; *p; p++) {
         if (*p=='*') g_string_append_c(like,'%');
         else if (*p=='?') g_string_append_c(like,'_');
         else { if (*p=='!' || *p=='%' || *p=='_') g_string_append_c(like,'!'); g_string_append_c(like,*p); }
     }
     gchar *filter=esc(conn,like->str); g_string_free(like,TRUE);
+    return filter;
+}
+
+static gboolean trends_query(AppContext *app, MYSQL *conn,const HostDBJob *job)
+{
+    gchar *filter=trend_filter(conn,job->host.hostname);
     gchar *sql=g_strdup_printf(
-        "SELECT * FROM (SELECT hostname,collector,collected_at,CAST(load_avg AS CHAR) AS load_value,"
-        "mem_total,mem_total-mem_available AS mem_used,swap_total,swap_total-swap_free AS swap_used,disk_total,disk_used "
+        "SELECT samples.*,UNIX_TIMESTAMP() FROM (SELECT hostname,collector,collected_at,CAST(load_avg AS CHAR) AS load_value,"
+        "mem_total,mem_total-mem_available AS mem_used,swap_total,swap_total-swap_free AS swap_used,disk_total,disk_used,uptime_seconds "
         "FROM host_analysis_history WHERE collector='ssh' AND success=1 "
         "AND collected_at BETWEEN UNIX_TIMESTAMP()-%u AND UNIX_TIMESTAMP() AND BINARY hostname LIKE '%s' ESCAPE '!' UNION ALL "
         "SELECT hostname,collector,collected_at,JSON_UNQUOTE(JSON_EXTRACT(payload,'$.load_avg')),"
         "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.memory_total')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.memory_used')),"
         "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.swap_total')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.swap_used')),"
-        "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.disk_total')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.disk_used')) "
+        "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.disk_total')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.disk_used')),JSON_UNQUOTE(JSON_EXTRACT(payload,'$.uptime_seconds')) "
         "FROM host_analysis_observation_history WHERE collector='local' AND metric='linux' AND success=1 "
         "AND collected_at BETWEEN UNIX_TIMESTAMP()-%u AND UNIX_TIMESTAMP() AND JSON_VALID(payload) "
         "AND BINARY hostname LIKE '%s' ESCAPE '!') AS samples ORDER BY collected_at DESC,hostname,collector LIMIT 200001",
         job->hours*3600,filter,job->hours*3600,filter);
     g_free(filter);
     gboolean ok=query(conn,sql); g_free(sql);
-    MYSQL_RES *res=ok?mysql_store_result(conn):NULL;
+    MYSQL_RES *res=ok?store_result(conn):NULL;
     if (!res) return FALSE;
     GHashTable *series=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,host_trend_series_free);
     my_ulonglong count=mysql_num_rows(res);
+    gint64 end=g_get_real_time()/G_USEC_PER_SEC;
+    if (count) { MYSQL_ROW first=mysql_fetch_row(res); if (first && first[11]) end=g_ascii_strtoll(first[11],NULL,10); }
     const char *metrics[]={"memory_pct","swap_pct","disk_pct"};
     for (my_ulonglong i=MIN(count,200000);i>0;i--) {
         mysql_data_seek(res,i-1); MYSQL_ROW row=mysql_fetch_row(res);
         if (!row || !row[0] || !row[1] || !row[2]) continue;
         double v,total,used;
         if (trend_number(row[3],&v)) trend_sample(series,row,"load_avg",v);
+        /* Old local rows cannot distinguish failed /proc/uptime reads from zero.
+         * Exclude ambiguous local zero values; successful SSH parses validate uptime. */
+        if (job->chart_callback && trend_number(row[10],&v) &&
+            (v>0 || !strcmp(row[1],"ssh")))
+            trend_sample(series,row,"uptime_days",v/86400.0);
         for (guint j=0;j<3;j++) {
             if (trend_number(row[4+j*2],&total) && trend_number(row[5+j*2],&used) && total>0 && used<=total)
                 trend_sample(series,row,metrics[j],100.0*(used/total));
         }
     }
     mysql_free_result(res);
+    if (job->chart_callback) { chart_from_series(app,job,series,FALSE,count>200000,end); return TRUE; }
     GString *out=g_string_new(NULL);
     g_string_append_printf(out,"Historical resource trends (last %u hours; successful samples only)\n",job->hours);
     if (count>200000) g_string_append(out,"Row cap reached; results are incomplete. Narrow host pattern or window.\n");
@@ -289,7 +472,80 @@ void host_db_query_trends(AppContext *app,const char *pattern,guint hours,HostDB
     HostDBJob *job=g_new0(HostDBJob,1);job->type=DB_TRENDS_QUERY;
     g_strlcpy(job->host.hostname,pattern,sizeof(job->host.hostname));job->hours=CLAMP(hours,1,720);
     job->report_callback=callback;job->callback_data=data;
-    if(!app->hostdb.queue){trends_reply(app,job,g_strdup("Host database unavailable.\n"));free_job(job);return;}
+    queue_job(app,job);
+}
+
+static gboolean snmp_trends_query(AppContext *app, MYSQL *conn,const HostDBJob *job)
+{
+    gchar *filter=trend_filter(conn,job->host.hostname);
+    gchar *sql=g_strdup_printf(
+        "SELECT hostname,metric,collected_at,success,"
+        "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.counter_bits')) ,"
+        "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.counter_value')) ,"
+        "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.value')), "
+        "JSON_UNQUOTE(JSON_EXTRACT(payload,'$.label')),UNIX_TIMESTAMP() "
+        "FROM host_analysis_observation_history WHERE collector='snmp' "
+        "AND collected_at BETWEEN UNIX_TIMESTAMP()-%u AND UNIX_TIMESTAMP() "
+        "AND JSON_VALID(payload) AND BINARY hostname LIKE '%s' ESCAPE '!' "
+        "ORDER BY collected_at DESC,hostname,metric LIMIT 200001",job->hours*3600,filter);
+    g_free(filter);
+    gboolean ok=query(conn,sql); g_free(sql);
+    MYSQL_RES *res=ok?store_result(conn):NULL;
+    if (!res) return FALSE;
+    GHashTable *series=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,host_counter_trend_free);
+    my_ulonglong count=mysql_num_rows(res);
+    gint64 end=g_get_real_time()/G_USEC_PER_SEC;
+    if (count) { MYSQL_ROW first=mysql_fetch_row(res); if (first && first[8]) end=g_ascii_strtoll(first[8],NULL,10); }
+    for (my_ulonglong i=MIN(count,200000);i>0;i--) {
+        mysql_data_seek(res,i-1);
+        MYSQL_ROW row=mysql_fetch_row(res);
+        if (!row || !row[0] || !row[1] || !row[2]) continue;
+        gchar *key=g_strdup_printf("%s/%s",row[0],row[1]);
+        HostCounterTrend *c=g_hash_table_lookup(series,key);
+        if (!c) { c=host_counter_trend_new(row[0],row[1]); g_hash_table_insert(series,key,c); }
+        else g_free(key);
+        guint bits=0; guint64 value=0;
+        if (!row[3] || strcmp(row[3],"1") || !host_counter_parse(row[4],row[5],row[6],&bits,&value)) bits=0;
+        host_counter_trend_add(c,g_ascii_strtoll(row[2],NULL,10),bits,value,900);
+        if (bits) g_strlcpy(c->label,row[7]?row[7]:"",sizeof(c->label));
+    }
+    mysql_free_result(res);
+    if (job->chart_callback) { chart_from_series(app,job,series,TRUE,count>200000,end); return TRUE; }
+    GString *out=g_string_new(NULL);
+    g_string_append_printf(out,"Historical SNMP counter rates (last %u hours)\n",job->hours);
+    if (count>200000) g_string_append(out,"Row cap reached; results are incomplete. Narrow host pattern or window.\n");
+    GList *keys=g_hash_table_get_keys(series); keys=g_list_sort(keys,(GCompareFunc)g_strcmp0);
+    guint shown=0;
+    for (GList *l=keys;l;l=l->next) {
+        HostCounterTrend *c=g_hash_table_lookup(series,l->data);
+        if (!c->samples) continue;
+        if (shown>=256) { g_string_append(out,"Series display cap reached (256). Narrow host pattern.\n"); break; }
+        shown++;
+        HostTrendStats st;
+        gint64 age=MAX((gint64)0,g_get_real_time()/G_USEC_PER_SEC-c->previous_time);
+        g_string_append_printf(out,"%s OID %s [last Counter%u]: samples=%u intervals=%u latest sample age=%" G_GINT64_FORMAT "s%s\n",
+            c->rates->host,c->rates->metric,c->bits,c->samples,c->rates->points->len,age,age>900?" (older than 15m)":"");
+        if (c->label[0]) g_string_append_printf(out,"  label: %s\n",c->label);
+        if (host_trend_stats(c->rates,&st))
+            g_string_append_printf(out,"  count/s: min=%.3f max=%.3f time-weighted mean=%.3f latest interval=%.3f\n"
+                "  covered=%" G_GINT64_FORMAT "s latest rate age=%" G_GINT64_FORMAT "s\n",
+                st.minimum,st.maximum,c->total_delta/c->covered_seconds,st.latest,c->covered_seconds,
+                MAX((gint64)0,g_get_real_time()/G_USEC_PER_SEC-st.last));
+        else g_string_append(out,"  No valid rate interval. Need two compatible samples.\n");
+        g_string_append_printf(out,"  possible wraps=%u reset/discontinuity candidates=%u gaps=%u type changes=%u invalid/untyped=%u\n",
+            c->wraps,c->decreases,c->gaps,c->type_changes,c->invalid);
+    }
+    if (!shown) g_string_append(out,"No matching typed counter samples. Gauges, strings and untyped numbers are excluded.\n");
+    g_string_append(out,"Rates use stored sample timestamps, not poll settings. Gaps over 15m and invalid/type-change intervals are excluded; unrecorded failed polls may be bridged. Near-boundary wraps are estimates, not confirmed; resets and hidden/multiple wraps can be indistinguishable. Counter32 rates may undercount. Units are raw counter increments/s (octets/s for octet counters).\n");
+    g_list_free(keys); g_hash_table_destroy(series);
+    trends_reply(app,job,g_string_free(out,FALSE)); return TRUE;
+}
+
+void host_db_query_snmp_trends(AppContext *app,const char *pattern,guint hours,HostDBReportCallback callback,gpointer data)
+{
+    HostDBJob *job=g_new0(HostDBJob,1); job->type=DB_SNMP_TRENDS_QUERY;
+    g_strlcpy(job->host.hostname,pattern,sizeof(job->host.hostname)); job->hours=CLAMP(hours,1,720);
+    job->report_callback=callback; job->callback_data=data;
     queue_job(app,job);
 }
 
@@ -307,7 +563,7 @@ static gboolean history_query(AppContext *app, MYSQL *conn, const HostDBJob *job
     gboolean ok = query(conn, sql);
     g_free(sql);
     if (!ok) return FALSE;
-    MYSQL_RES *res = mysql_store_result(conn);
+    MYSQL_RES *res = store_result(conn);
     if (!res) return FALSE;
     GString *out = g_string_new(NULL);
     g_string_append_printf(out, "History: %s (last %u hours, up to %u samples)\n\n",
@@ -333,7 +589,7 @@ static gboolean history_query(AppContext *app, MYSQL *conn, const HostDBJob *job
     g_free(name);
     ok = query(conn, sql); g_free(sql);
     g_string_append(out, "\nLocal / systemd / SNMP history:\n");
-    res = ok ? mysql_store_result(conn) : NULL;
+    res = ok ? store_result(conn) : NULL;
     if (res) {
         count = 0;
         while ((row = mysql_fetch_row(res))) {
@@ -343,13 +599,8 @@ static gboolean history_query(AppContext *app, MYSQL *conn, const HostDBJob *job
         }
         if (!count) g_string_append(out, "No observations found.\n");
         mysql_free_result(res);
-    } else g_string_append(out, "Observation history query failed.\n");
-    if (job->report_callback) {
-        HostDBReport *r = g_new0(HostDBReport, 1);
-        r->app = app; r->report = g_string_free(out, FALSE);
-        r->callback = job->report_callback; r->user_data = job->callback_data;
-        g_main_context_invoke(NULL, report_on_main, r);
-    } else g_string_free(out, TRUE);
+    } else { g_string_free(out, TRUE); return FALSE; }
+    trends_reply(app, job, g_string_free(out, FALSE));
     return TRUE;
 }
 
@@ -364,29 +615,48 @@ static gboolean cleanup_history(MYSQL *conn)
         "(success=0 AND collected_at < UNIX_TIMESTAMP() - 90*86400) LIMIT 1000") && extra;
 }
 
+static void remember_error(HostDBContext *db, const char *message)
+{
+    g_mutex_lock(&db->mutex);
+    g_strlcpy(db->last_error, message ? message : "Unknown error", sizeof(db->last_error));
+    g_mutex_unlock(&db->mutex);
+}
+
+static gboolean connection_error(unsigned int code)
+{
+    return code == CR_SERVER_GONE_ERROR || code == CR_SERVER_LOST ||
+           code == CR_SERVER_LOST_EXTENDED || code == CR_CONNECTION_ERROR ||
+           code == CR_CONN_HOST_ERROR || code == CR_TCP_CONNECTION;
+}
+
+/* The HOSTDB SQL helpers run exclusively on this worker. A failed rollback
+ * must not erase the original connection-loss signal. */
+static void sql_error(MYSQL *conn)
+{
+    HostDBContext *db = &global_app->hostdb;
+    if (db->connection_lost) return;
+    remember_error(db, mysql_error(conn));
+    if (connection_error(mysql_errno(conn))) db->connection_lost = TRUE;
+    else HOSTDB_DEBUG(red, "SQL error (%u): %s", mysql_errno(conn), mysql_error(conn));
+}
+
 static gboolean query(MYSQL *conn, const char *sql)
 {
+    HostDBContext *db = &global_app->hostdb;
+    if (db->connection_lost) return FALSE;
+    if (strcmp(sql, "COMMIT") == 0) db->commit_attempted = TRUE;
     if (mysql_query(conn, sql) == 0) return TRUE;
-
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
-
-    DEBUG_PRINT("[ %sDEBUG%s ]: [%sHOSTDB%s] %sSQL error: %s%s%s\n", 
-	lt_pl, nml, cy, nml, yl,
-	red, mysql_error(conn), nml);
-
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
-
+    sql_error(conn);
+    /* Never reuse a connection with a potentially open transaction. */
+    if (strcmp(sql, "ROLLBACK") == 0) db->connection_lost = TRUE;
     return FALSE;
+}
+
+static MYSQL_RES *store_result(MYSQL *conn)
+{
+    MYSQL_RES *res = mysql_store_result(conn);
+    if (!res) sql_error(conn);
+    return res;
 }
 
 static gchar *esc(MYSQL *conn, const char *value)
@@ -454,11 +724,21 @@ static gboolean schema(MYSQL *conn)
     return TRUE;
 }
 
+static void free_restore(gpointer data)
+{
+    HostDBRestoreResult *r = data;
+    g_ptr_array_free(r->hosts, TRUE);
+    g_ptr_array_free(r->timings, TRUE);
+    g_ptr_array_free(r->snapshots, TRUE);
+    g_free(r);
+}
+
 static gboolean restore_on_main(gpointer data)
 {
     HostDBRestoreResult *r = data;
     AppContext *app = r->app;
     HostAnalysisContext *ctx = &app->host_analysis;
+    if (!ctx->initialized) return G_SOURCE_REMOVE;
 
     char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
     char *cy      = g_strdup(global_app->ansi.cyan);
@@ -470,7 +750,11 @@ static gboolean restore_on_main(gpointer data)
     /* Schedules are only accessed on the main loop. Existing runtime changes win. */
     for (guint i=0; i<r->hosts->len; i++) {
         const char *name = g_ptr_array_index(r->hosts, i);
-        gboolean present = FALSE;
+        gchar *key = g_ascii_strdown(name, -1);
+        g_mutex_lock(&app->hostdb.mutex);
+        gboolean present = g_hash_table_contains(app->hostdb.schedule_overrides, key);
+        g_mutex_unlock(&app->hostdb.mutex);
+        g_free(key);
         for (guint j=0; ctx->ssh_schedule.hosts && j<ctx->ssh_schedule.hosts->len; j++)
             if (!g_ascii_strcasecmp(name, g_ptr_array_index(ctx->ssh_schedule.hosts,j))) present=TRUE;
         if (!present) host_analysis_schedule_add(app, name);
@@ -490,7 +774,7 @@ static gboolean restore_on_main(gpointer data)
     for (guint i = 0; i < r->snapshots->len; i++) {
         HostDetails *saved = g_ptr_array_index(r->snapshots, i);
         HostDetails *h = host_analysis_find_or_create_locked(ctx, saved->hostname);
-        if (!h || (h->remote_linux_valid &&
+        if (!h || h->remote_linux_live || (h->remote_linux_valid &&
                    h->remote_linux_collected_at >= saved->remote_linux_collected_at))
             continue;
         h->source_flags |= HOST_COLLECTOR_SSH | HOST_COLLECTOR_DATABASE;
@@ -515,14 +799,13 @@ static gboolean restore_on_main(gpointer data)
     pthread_mutex_unlock(&ctx->mutex);
     g_mutex_lock(&app->hostdb.mutex);
     app->hostdb.restore_complete = TRUE;
+    g_hash_table_remove_all(app->hostdb.schedule_overrides);
     g_mutex_unlock(&app->hostdb.mutex);
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sHOSTDB%s] %srestored [%s%u%s] scheduled hosts and [%s%u%s] timing profiles; cached SSH snapshots loaded.%s\n",
 	lt_pl, nml, cy, nml, gr,
 	red, r->hosts->len, gr,
 	red, r->timings->len, gr, nml);
 
-    g_ptr_array_free(r->hosts,TRUE); g_ptr_array_free(r->timings,TRUE);
-    g_ptr_array_free(r->snapshots, TRUE); g_free(r);
 
     g_free(lt_pl);
     g_free(cy);
@@ -534,15 +817,16 @@ static gboolean restore_on_main(gpointer data)
     return G_SOURCE_REMOVE;
 }
 
-static void restore(AppContext *app, MYSQL *conn)
+static gboolean restore(AppContext *app, MYSQL *conn)
 {
     HostDBRestoreResult *r = g_new0(HostDBRestoreResult,1);
     r->app=app;
     r->hosts=g_ptr_array_new_with_free_func(g_free);
     r->timings=g_ptr_array_new_with_free_func(g_free);
     r->snapshots=g_ptr_array_new_with_free_func(g_free);
+    gboolean hosts_ok = FALSE, snapshots_ok = FALSE;
     if (query(conn,"SELECT hostname,ssh_scheduled,ssh_last_duration_ms,ssh_recent_max_ms,ssh_success_count,ssh_timeout_count FROM host_analysis_hosts")) {
-        MYSQL_RES *res=mysql_store_result(conn);
+        MYSQL_RES *res=store_result(conn);
         if (res) {
             MYSQL_ROW row;
             while ((row=mysql_fetch_row(res))) {
@@ -558,6 +842,7 @@ static void restore(AppContext *app, MYSQL *conn)
                     g_ptr_array_add(r->timings,h);
                 else g_free(h);
             }
+            hosts_ok = TRUE;
             mysql_free_result(res);
         }
     }
@@ -566,7 +851,7 @@ static void restore(AppContext *app, MYSQL *conn)
     if (query(conn, "SELECT hostname,collected_at,kernel,load_avg,uptime_seconds,"
                     "mem_total,mem_available,swap_total,swap_free,disk_total,disk_used "
                     "FROM host_analysis_latest WHERE collector='ssh'")) {
-        MYSQL_RES *res = mysql_store_result(conn);
+        MYSQL_RES *res = store_result(conn);
         if (res) {
             MYSQL_ROW row;
             while ((row = mysql_fetch_row(res))) {
@@ -585,10 +870,13 @@ static void restore(AppContext *app, MYSQL *conn)
                 h->remote_linux_disk_used = row[10] ? g_ascii_strtoll(row[10], NULL, 10) : 0;
                 g_ptr_array_add(r->snapshots, h);
             }
+            snapshots_ok = TRUE;
             mysql_free_result(res);
         }
     }
-    g_main_context_invoke(NULL,restore_on_main,r);
+    if (!hosts_ok || !snapshots_ok) { free_restore(r); return FALSE; }
+    post_reply(app, restore_on_main, r, free_restore);
+    return TRUE;
 }
 
 static gboolean process(AppContext *app, MYSQL *conn, const HostDBJob *job);
@@ -675,9 +963,10 @@ static gboolean save_extra_observation(MYSQL *conn, const HostDBJob *job)
 static gboolean process(AppContext *app, MYSQL *conn, const HostDBJob *job)
 {
     if (job->type==DB_OBSERVATION) return save_extra_observation(conn, job);
-    if (job->type==DB_RESTORE) { restore(app,conn); return TRUE; }
+    if (job->type==DB_RESTORE) return restore(app,conn);
     if (job->type==DB_COLLECTION) return save_collection(app, conn, job);
     if (job->type==DB_TRENDS_QUERY) return trends_query(app,conn,job);
+    if (job->type==DB_SNMP_TRENDS_QUERY) return snmp_trends_query(app,conn,job);
     if (job->type==DB_HISTORY_QUERY) return history_query(app, conn, job);
     if (job->type==DB_CLEANUP) return cleanup_history(conn);
     gchar *name=esc(conn,job->host.hostname);
@@ -727,72 +1016,182 @@ static gboolean process(AppContext *app, MYSQL *conn, const HostDBJob *job)
     return ok;
 }
 
+/* Connection ownership is unchanged: only the DB worker opens, uses and closes it. */
+static MYSQL *host_db_connect(AppContext *app)
+{
+    HostDBContext *db = &app->hostdb;
+    g_mutex_lock(&db->mutex);
+    db->connect_attempts++;
+    g_mutex_unlock(&db->mutex);
+    db->connection_lost = FALSE;
+    db->commit_attempted = FALSE;
+    MYSQL *conn = mysql_init(NULL);
+    if (!conn) { remember_error(db, "mysql_init failed"); return NULL; }
+    unsigned int connect_timeout = 5, read_timeout = 15, write_timeout = 10;
+    my_bool reconnect = 0; /* Never reconnect in the middle of a transaction. */
+    if (mysql_options(conn, MYSQL_OPT_CONNECT_TIMEOUT, &connect_timeout) ||
+        mysql_options(conn, MYSQL_OPT_READ_TIMEOUT, &read_timeout) ||
+        mysql_options(conn, MYSQL_OPT_WRITE_TIMEOUT, &write_timeout) ||
+        mysql_options(conn, MYSQL_OPT_RECONNECT, &reconnect) ||
+        !mysql_real_connect(conn, app->database.db_host, app->database.db_user,
+                            app->database.db_pass, app->database.db_name, 0, NULL, 0)) {
+        remember_error(db, mysql_error(conn));
+        mysql_close(conn);
+        return NULL;
+    }
+    if (!db->restore_submitted && (!schema(conn) || !restore(app, conn))) {
+        mysql_close(conn);
+        return NULL;
+    }
+    db->restore_submitted = TRUE;
+    g_mutex_lock(&db->mutex);
+    db->connection = conn;
+    db->connected = TRUE;
+    db->next_retry_us = 0;
+    guint64 established = ++db->connections_established;
+    g_mutex_unlock(&db->mutex);
+    HOSTDB_DEBUG(green, "%s", established == 1 ?
+        "Dedicated MariaDB connection ready." : "MariaDB connection restored; resuming queued telemetry.");
+    return conn;
+}
+
+static void host_db_disconnect(HostDBContext *db, MYSQL **conn, gboolean lost)
+{
+    g_mutex_lock(&db->mutex);
+    db->connection = NULL;
+    db->connected = FALSE;
+    if (lost) db->connection_losses++;
+    g_mutex_unlock(&db->mutex);
+    if (*conn) mysql_close(*conn);
+    *conn = NULL;
+    if (lost) HOSTDB_DEBUG(red, "MariaDB connection lost: %s", db->last_error);
+}
+
+static gboolean worker_running(HostDBContext *db)
+{
+    g_mutex_lock(&db->mutex);
+    gboolean running = db->running;
+    g_mutex_unlock(&db->mutex);
+    return running;
+}
+
+static void retry_later(HostDBContext *db, guint *delay)
+{
+    g_mutex_lock(&db->mutex);
+    db->next_retry_us = g_get_monotonic_time() + (gint64)*delay * G_USEC_PER_SEC;
+    g_mutex_unlock(&db->mutex);
+    *delay = MIN(*delay * 2, HOST_DB_RETRY_MAX);
+}
+
+/* FIFO writes are retained during an outage; read requests fail explicitly.
+ * Count all accepted jobs, including the local deferred queue, against the cap. */
+static void defer_job(HostDBContext *db, GQueue *deferred, HostDBJob *job, gboolean front)
+{
+    if (front) g_queue_push_head(deferred, job);
+    else g_queue_push_tail(deferred, job);
+    g_mutex_lock(&db->mutex);
+    db->deferred_jobs++;
+    g_mutex_unlock(&db->mutex);
+}
+
+static void finish_job(HostDBContext *db, HostDBJob *job, gboolean ok, gboolean dropped)
+{
+    g_mutex_lock(&db->mutex);
+    db->pending_jobs--;
+    db->jobs_processed++;
+    if (!ok) db->jobs_failed++;
+    if (dropped) db->jobs_dropped++;
+    g_mutex_unlock(&db->mutex);
+    free_job(job);
+}
+
 static gpointer worker(gpointer data)
 {
-    AppContext *app=data;
-    HostDBContext *db=&app->hostdb;
-    MYSQL *conn=mysql_init(NULL);
-
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
-
-    if (conn) {
-        guint timeout=5;
-        mysql_options(conn,MYSQL_OPT_CONNECT_TIMEOUT,&timeout);
-        if (!mysql_real_connect(conn,app->database.db_host,app->database.db_user,
-                app->database.db_pass,app->database.db_name,0,NULL,0)) {
-            DEBUG_PRINT("[ %sDEBUG%s ]: [%sHOSTDB%s] %sconnection failed: [%s%s%s]%s\n",
-		lt_pl, nml, cy, nml, yl,
-		red, mysql_error(conn), yl, nml);
-            mysql_close(conn); conn=NULL;
-        }
-    }
-    if (conn && !schema(conn)) { mysql_close(conn); conn=NULL; }
-    g_mutex_lock(&db->mutex); db->connection=conn; db->connected=conn!=NULL; g_mutex_unlock(&db->mutex);
-    if (conn) { 
-	DEBUG_PRINT("[ %sDEBUG%s ]: [%sHOSTDB%s] %sdedicated MariaDB connection ready%s\n",
-		lt_pl, nml, cy, nml, gr, nml); 
-	restore(app,conn);
-        cleanup_history(conn);
-    } else {
-        DEBUG_PRINT("[ %sDEBUG%s ]: [%sHOSTDB%s] %sUnavailable%s; %slive Host Analysis remains active%s, %spersistence disabled.%s\n",
-	    lt_pl, nml, cy, nml, red, nml, gr, nml, yl, nml);
-    }
+    AppContext *app = data;
+    HostDBContext *db = &app->hostdb;
+    MYSQL *conn = NULL;
+    GQueue deferred = G_QUEUE_INIT;
+    guint delay = HOST_DB_RETRY_MIN;
+    guint completed_since_cleanup = 0;
+    gboolean startup_cleanup = TRUE;
     for (;;) {
-        HostDBJob *job=g_async_queue_pop(db->queue);
-        if (job->type==DB_QUIT) { g_free(job); break; }
-        gboolean ok=FALSE;
-        if (conn) {
-            if (mysql_ping(conn)!=0) {
-                DEBUG_PRINT("[ %sDEBUG%s ]: [%sHOSTDB%s] %slost MariaDB connection: %s%s%s\n",
-			lt_pl, nml, cy, nml, yl, 
-			red, mysql_error(conn), nml);
-            } else ok=process(app,conn,job);
+        gboolean running = worker_running(db);
+        if (!conn && running && g_get_monotonic_time() >= db->next_retry_us) {
+            conn = host_db_connect(app);
+            if (conn) delay = HOST_DB_RETRY_MIN;
+            else {
+                HOSTDB_DEBUG(yellow, "Connection attempt failed: %s; retry in %us.", db->last_error, delay);
+                retry_later(db, &delay);
+            }
         }
-        if (!ok && job->type==DB_TRENDS_QUERY) trends_reply(app,job,g_strdup("Historical query failed: database unavailable or SQL error.\n"));
-        g_mutex_lock(&db->mutex);
-        db->jobs_processed++;
-        if (!ok) db->jobs_failed++;
-
-        guint64 processed = db->jobs_processed;
-        g_mutex_unlock(&db->mutex);
-        if (conn && processed % 288 == 0) cleanup_history(conn);
-        free_job(job);
+        if (conn && running && (startup_cleanup || completed_since_cleanup >= 288)) {
+            startup_cleanup = FALSE;
+            completed_since_cleanup = 0;
+            cleanup_history(conn);
+            if (db->connection_lost) {
+                host_db_disconnect(db, &conn, TRUE);
+                retry_later(db, &delay);
+            }
+        }
+        gboolean from_deferred = conn && !g_queue_is_empty(&deferred);
+        HostDBJob *job = from_deferred ? g_queue_pop_head(&deferred) :
+            g_async_queue_timeout_pop(db->queue, G_USEC_PER_SEC);
+        if (!job) continue;
+        if (from_deferred) {
+            g_mutex_lock(&db->mutex);
+            db->deferred_jobs--;
+            g_mutex_unlock(&db->mutex);
+        }
+        if (job->type == DB_QUIT) { free_job(job); break; }
+        running = worker_running(db);
+        db->connection_lost = FALSE;
+        db->commit_attempted = FALSE;
+        if (conn && mysql_ping(conn) != 0) {
+            remember_error(db, mysql_error(conn));
+            host_db_disconnect(db, &conn, TRUE);
+            retry_later(db, &delay);
+        }
+        if (!conn) {
+            if (running && is_write_job(job)) { defer_job(db, &deferred, job, from_deferred); continue; }
+            if (is_read_job(job)) trends_reply(app, job, g_strdup("Host database disconnected; historical query not executed.\n"));
+            finish_job(db, job, FALSE, !running);
+            continue;
+        }
+        gboolean ok = process(app, conn, job);
+        if (!ok && db->connection_lost) {
+            /* SSH history has an AUTO_INCREMENT key: an unacknowledged COMMIT
+             * cannot be replayed safely. Other writes are ordered upserts. */
+            gboolean uncertain = job->type == DB_COLLECTION && db->commit_attempted;
+            host_db_disconnect(db, &conn, TRUE);
+            retry_later(db, &delay);
+            if (uncertain) {
+                g_mutex_lock(&db->mutex);
+                db->uncertain_commits++;
+                g_mutex_unlock(&db->mutex);
+                HOSTDB_DEBUG(red, "SSH history COMMIT outcome unknown; not replaying %s.", job->host.hostname);
+            } else if (running && is_write_job(job)) {
+                g_mutex_lock(&db->mutex);
+                db->jobs_retried++;
+                g_mutex_unlock(&db->mutex);
+                /* This job precedes all other deferred or queued writes. */
+                defer_job(db, &deferred, job, TRUE);
+                continue;
+            }
+        }
+        if (!ok && is_read_job(job)) trends_reply(app, job, g_strdup("Historical query failed: database unavailable or SQL error.\n"));
+        finish_job(db, job, ok, FALSE);
+        if (ok) completed_since_cleanup++;
     }
-    if (conn) mysql_close(conn);
-    g_mutex_lock(&db->mutex); db->connection=NULL; db->connected=FALSE; g_mutex_unlock(&db->mutex);
-
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
-
+    /* Shutdown cannot wait indefinitely for an unavailable server. */
+    while (!g_queue_is_empty(&deferred)) {
+        HostDBJob *job = g_queue_pop_head(&deferred);
+        g_mutex_lock(&db->mutex);
+        db->deferred_jobs--;
+        g_mutex_unlock(&db->mutex);
+        finish_job(db, job, FALSE, TRUE);
+    }
+    host_db_disconnect(db, &conn, FALSE);
+    mysql_thread_end();
     return NULL;
 }
 
@@ -802,22 +1201,17 @@ gboolean host_db_init(AppContext *app)
     HostDBContext *db=&app->hostdb;
     g_mutex_init(&db->mutex);
     db->queue=g_async_queue_new();
+    db->reply_sources = g_ptr_array_new_with_free_func((GDestroyNotify)g_source_unref);
+    db->schedule_overrides = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     db->running=TRUE;
     db->thread=g_thread_new("host-db",worker,app);
-    if (!db->thread) { db->running=FALSE; g_async_queue_unref(db->queue); db->queue=NULL; g_mutex_clear(&db->mutex); return FALSE; }
+    if (!db->thread) { db->running=FALSE; g_async_queue_unref(db->queue); db->queue=NULL; g_ptr_array_free(db->reply_sources, TRUE); g_hash_table_destroy(db->schedule_overrides); g_mutex_clear(&db->mutex); return FALSE; }
     return TRUE;
 }
 
 void host_db_shutdown(AppContext *app)
 {
     if (!app || !app->hostdb.queue) return;
-
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
 
     HostDBContext *db=&app->hostdb;
     g_mutex_lock(&db->mutex);
@@ -826,19 +1220,15 @@ void host_db_shutdown(AppContext *app)
     g_async_queue_push(db->queue,quit);
     g_mutex_unlock(&db->mutex);
     g_thread_join(db->thread);
-    DEBUG_PRINT("[ %sDEBUG%s ]: [%sHOSTDB%s] %sstopped, processed=[%s%ld%s] failed=[%s%ld%s]%s\n",
-	lt_pl, nml, cy, nml, yl,
-        red, db->jobs_processed, yl,
-	red, db->jobs_failed, yl, nml);
-
+    HOSTDB_DEBUG(yellow, "stopped, processed=%" G_GUINT64_FORMAT
+        " failed=%" G_GUINT64_FORMAT " rejected=%" G_GUINT64_FORMAT
+        " dropped=%" G_GUINT64_FORMAT, db->jobs_processed, db->jobs_failed,
+        db->jobs_rejected, db->jobs_dropped);
+    for (guint i = 0; i < db->reply_sources->len; i++)
+        g_source_destroy(g_ptr_array_index(db->reply_sources, i));
+    g_ptr_array_free(db->reply_sources, TRUE); db->reply_sources = NULL;
+    g_hash_table_destroy(db->schedule_overrides); db->schedule_overrides = NULL;
     g_async_queue_unref(db->queue); db->queue=NULL;
     g_mutex_clear(&db->mutex);
-
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }

@@ -21,6 +21,7 @@ void host_analyzer_destroy(AppContext *app);
 
 gchar *host_analyzer_status(AppContext *app);
 gchar *host_analyzer_events(AppContext *app, const char *pattern);
+gchar *host_analyzer_correlations(AppContext *app, const char *pattern);
 gchar *host_analyzer_report_batch(AppContext *app, guint64 after, guint64 *through, GPtrArray *hosts);
 
 #endif

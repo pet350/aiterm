@@ -24,6 +24,8 @@
 #include "noisefilter.h"
 #include "ai_retry.h"
 #include "auto_chunk.h"
+#include "chunk_budget.h"
+#include "file_upload.h"
 #include "xml_tagging.h"
 
 typedef struct {
@@ -297,6 +299,7 @@ static char *gemini_http_single_attempt(const char *payload, long *out_http_code
     struct MemoryStruct chunk;
     chunk.memory = malloc(1);
     chunk.size = 0;
+    if (chunk.memory) chunk.memory[0] = '\0';
     long http_code = 0;
 
     curl_handle = curl_easy_init();
@@ -313,6 +316,11 @@ static char *gemini_http_single_attempt(const char *payload, long *out_http_code
         curl_easy_setopt(curl_handle, CURLOPT_TIMEOUT, 30L);         
         curl_easy_setopt(curl_handle, CURLOPT_TCP_KEEPALIVE, 1L);    
 
+        if (file_upload_worker_active()) {
+            curl_easy_setopt(curl_handle, CURLOPT_NOPROGRESS, 0L);
+            curl_easy_setopt(curl_handle, CURLOPT_XFERINFOFUNCTION, file_upload_curl_progress);
+        }
+        curl_easy_setopt(curl_handle, CURLOPT_NOSIGNAL, 1L);
         res = curl_easy_perform(curl_handle);
         if (res == CURLE_OK) {
             curl_easy_getinfo(curl_handle, CURLINFO_RESPONSE_CODE, &http_code);
@@ -357,6 +365,10 @@ static gboolean gemini_error_is_cache_miss(long http_code, const char *body) {
 // --- 1. The Core API Logic ---
 // UI-neutral execution wrapped with AI Retry handler
 static char* perform_gemini_request_ex_types_internal(AppContext *app, const char *prompt, const char *terminal_context, gboolean include_history, TagType prompt_type, TagType context_type, gboolean include_directives) {
+    if (!app || !prompt || file_upload_cancelled()) return NULL;
+    gsize cap = chunk_context_capacity(auto_chunk_request_budget(app), strlen(prompt), include_history);
+    if (!cap || (terminal_context && strlen(terminal_context) > cap))
+        return ai_provider_budget_error("Gemini direct request exceeds the planned context budget.");
     char url[1024];
 
     char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
@@ -402,21 +414,11 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
     gboolean cache_in_use = FALSE;
 
     const gsize request_budget = auto_chunk_request_budget(app);
-    const gsize fixed_budget = strlen(prompt) + 1024;
-    gsize available_budget = request_budget > fixed_budget
-                           ? request_budget - fixed_budget : 0;
-    const gsize context_len = tee_chunk ? strlen(tee_chunk) : 0;
-    const gsize terminal_cap = (available_budget * 3) / 4;
-    gsize terminal_budget = context_len > terminal_cap ? terminal_cap : context_len;
-    gsize history_budget = available_budget > terminal_budget
-                         ? available_budget - terminal_budget : 0;
-    if (history_budget > 12000U)
-        history_budget = 12000U;
-    if (context_len < terminal_cap) {
-        gsize spare = terminal_cap - context_len;
-        gsize expanded = history_budget + spare;
-        history_budget = expanded > 12000U ? 12000U : expanded;
-    }
+    const gsize fixed_budget = strlen(prompt) + 1536U;
+    const gsize available_budget = request_budget - fixed_budget;
+    const gsize context_len = terminal_context ? strlen(terminal_context) : 0;
+    const gsize terminal_budget = context_len;
+    gsize history_budget = include_history ? MIN(12000U, available_budget - context_len) : 0;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sAUTOCHUNK%s] %sGemini provider=[%s%s%s] request_budget=[%s%zu%s] fixed=[%s%zu%s] history_budget=[%s%zu%s] terminal_budget=[%s%zu%s]%s\n",
 	lt_pl, nml, cy, nml, gr,
@@ -446,39 +448,18 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
         json_object_object_add(root, "cachedContent", json_object_new_string(app->gemini_cache.id));
 
     // 3. Append Final User Turn (Terminal Screen + Prompt)
-    // The complete terminal context is chunked before provider-specific JSON
-    // construction. Only the newest bounded chunk enters this request; additional
-    // chunks remain persisted in MariaDB rather than exceeding the API budget.
+    // The provider-independent planner already bounded this entire context.
+    // Send all of it; never silently discard a second subchunk.
     struct json_object *user_msg = json_object_new_object();
     struct json_object *user_parts = json_object_new_array();
 
-    GPtrArray *context_chunks = auto_chunk_payload_with_limit(app, tee_chunk, terminal_budget);
-    guint chunk_count = context_chunks ? context_chunks->len : 0;
-
-    DEBUG_PRINT("[ %sDEBUG%s ]: [%sAUTOCHUNK%s] %sGemini context requires [%s%u%s] chunk(s) at [%s%zu%s] byte request budget.%s\n",
-	lt_pl, nml, cy, nml, gr,
-        red, chunk_count, gr,
-	red, terminal_budget, gr, nml);
-
-    // Direct Gemini requests are bounded to one chunk. Oversized captures are
-    // orchestrated above this function as separate ingestion passes.
     GString *cache_prompt = g_string_new(NULL);
-
-    if (context_chunks && context_chunks->len > 0) {
-        const char *chunk_text = g_ptr_array_index(context_chunks, 0);
-        if (chunk_text) {
-            g_string_append(cache_prompt, chunk_text);
-
-            struct json_object *chunk_part = json_object_new_object();
-            json_object_object_add(chunk_part, "text", json_object_new_string(chunk_text));
-            json_object_array_add(user_parts, chunk_part);
-        }
+    if (tee_chunk && *tee_chunk) {
+        g_string_append(cache_prompt, tee_chunk);
+        struct json_object *chunk_part = json_object_new_object();
+        json_object_object_add(chunk_part, "text", json_object_new_string(tee_chunk));
+        json_object_array_add(user_parts, chunk_part);
     }
-
-    if (chunk_count > 1)
-        DEBUG_PRINT("[ %sDEBUG%s ]: [%sAUTOCHUNK%s] %sDirect Gemini request is bounded to chunk %s1/%u%s; provider orchestration handles remaining chunks.%s\n",
-		lt_pl, nml, cy, nml, gr,
-                red, chunk_count, gr, nml);
 
     g_string_append_printf(cache_prompt, "\n\nUSER INSTRUCTION: %s", prompt);
 
@@ -489,14 +470,14 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
         G_CHECKSUM_SHA256, cache_prompt->str, -1);
 
     // Check local cache only after the terminal-aware prompt has been assembled.
-    char *cached_res = gemini_cache_lookup(prompt_hash);
+    char *cached_res = file_upload_worker_active() ? NULL : gemini_cache_lookup(prompt_hash);
     if (cached_res != NULL) {
         g_free(prompt_hash);
         g_string_free(cache_prompt, TRUE);
-        if (context_chunks)
-            g_ptr_array_unref(context_chunks);
         g_free(tee_chunk);
-        json_object_put(root);
+        g_free(lt_pl); g_free(cy); g_free(yl); g_free(gr); g_free(red); g_free(nml);
+        json_object_put(user_parts); json_object_put(user_msg);
+        json_object_put(contents); json_object_put(root);
         return cached_res;
     }
 
@@ -515,13 +496,11 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
     json_object_object_add(root, "contents", contents);
 
     g_string_free(cache_prompt, TRUE);
-    if (context_chunks)
-        g_ptr_array_unref(context_chunks);
 
     /* When the directive parent exists, use Google's stateful Interactions API.
      * The parent contains GENERAL_DIRECTIVES exactly once. AITerm still sends
      * its normal MariaDB history explicitly, but never resends the directives. */
-    if (!cache_in_use && gemini_directive_interaction_valid(app)) {
+    if (!file_upload_cancelled() && !cache_in_use && gemini_directive_interaction_valid(app)) {
         struct json_object *interaction_root = json_object_new_object();
         struct json_object *interaction_input =
             gemini_contents_to_interaction_input(contents);
@@ -545,7 +524,7 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
             if (interaction_raw && interaction_code == 200) {
                 char *normalized = gemini_interaction_to_generate_json(interaction_raw);
                 if (normalized) {
-                    gemini_cache_store(prompt_hash, normalized);
+                    if (!file_upload_worker_active()) gemini_cache_store(prompt_hash, normalized);
                     DEBUG_PRINT("[ %sDEBUG%s ]: [%sDIRECTIVES%s] %sGemini request used persistent directive interaction [%s%s%s].%s\n",
 			lt_pl, nml, cy,nml, gr, 
                         red, ai_provider_current_directive_id(app), gr, nml);
@@ -554,6 +533,7 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
                     json_object_put(interaction_root);
                     g_free(prompt_hash);
                     g_free(tee_chunk);
+                    g_free(lt_pl);
                     g_free(cy);
                     g_free(yl);
                     g_free(gr);
@@ -658,7 +638,7 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
         DEBUG_PRINT("%s(HTTP %s%ld%s)%s ---\n%s%s%s\n--------------------------%s\n", 
 		gr, red, final_http_code, gr, yl, red, raw_json, yl, nml);
         // Cache successful responses
-        if (final_http_code == 200) {
+        if (final_http_code == 200 && !file_upload_worker_active()) {
             gemini_cache_store(prompt_hash, raw_json);
         }
 
@@ -677,7 +657,7 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
                 }
                 
                 extern gboolean refresh_token_display(gpointer data);
-                g_idle_add(refresh_token_display, app);
+                if (!file_upload_worker_active()) g_idle_add(refresh_token_display, app);
             }
             json_object_put(root_obj); 
         }
@@ -686,6 +666,7 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
     g_free(prompt_hash);
     g_free(tee_chunk);
 
+    g_free(lt_pl);
     g_free(cy);
     g_free(yl);
     g_free(gr);

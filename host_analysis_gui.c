@@ -13,14 +13,17 @@
 #include <time.h>
 #include "host_analysis_gui.h"
 #include "host_analysis.h"
+#include "host_analyzer.h"
+#include "host_policy.h"
 #include "host_linux_remote.h"
 #include "host_ssh.h"
 #include "host_db.h"
 #include "host_report.h"
+#include "host_trends_gui.h"
 #include "config.h"
 #include "utils.h"
 
-enum { HOST_COL_NAME, HOST_COL_SOURCES, HOST_COL_STATE, HOST_COL_INDEX, HOST_COL_COUNT };
+enum { HOST_COL_NAME, HOST_COL_SOURCES, HOST_COL_STATE, HOST_COL_ROLE, HOST_COL_EXPECTED, HOST_COL_INDEX, HOST_COL_COUNT };
 
 static gchar *source_list(guint flags)
 {
@@ -65,11 +68,15 @@ static void host_manager_show_details(HostManager *m, guint index)
     gchar *basic = host_analysis_format_host(&host);
     GString *s = g_string_new(basic ? basic : "");
     g_free(basic);
+    gchar *policy=host_policy_describe(m->app,host.hostname);
+    g_string_append_c(s,'\n');g_string_append(s,policy);g_free(policy);
     g_string_append_printf(s, "State: %s\n", state_name(host.state));
     if (host.source_flags & HOST_COLLECTOR_SYSTEMD) {
         g_string_append_printf(s, "\nSystemd: %d failed service(s)\n", host.failed_services);
-        for (guint i = 0; i < host.systemd_failed_stored && i < HOST_SYSTEMD_MAX_FAILED; ++i)
-            g_string_append_printf(s, "  %s\n", host.systemd_failed_units[i]);
+        for (guint i = 0; i < host.systemd_failed_stored && i < HOST_SYSTEMD_MAX_FAILED; ++i) {
+            char level[16];host_service_get(m->app,host.hostname,host.systemd_failed_units[i],level);
+            g_string_append_printf(s, "  %s [severity=%s]\n", host.systemd_failed_units[i],level);
+        }
         if (host.systemd_error[0])
             g_string_append_printf(s, "Systemd error: %s\n", host.systemd_error);
     }
@@ -136,11 +143,13 @@ static void host_manager_reload(HostManager *m)
         ++visible;
         gchar *sources = source_list(host.source_flags);
         GtkTreeIter iter;
+        HostPolicy policy;host_policy_get(m->app,host.hostname,&policy);
         gtk_list_store_append(m->store, &iter);
         gtk_list_store_set(m->store, &iter,
                            HOST_COL_NAME, host.hostname,
                            HOST_COL_SOURCES, sources,
                            HOST_COL_STATE, state_name(host.state),
+                           HOST_COL_ROLE, policy.role, HOST_COL_EXPECTED, policy.expectation,
                            HOST_COL_INDEX, i, -1);
         if (selected_hostname && g_strcmp0(selected_hostname, host.hostname) == 0) {
             selected_iter = iter;
@@ -190,6 +199,123 @@ static void host_manager_message(HostManager *m, const gchar *message)
         GTK_MESSAGE_INFO, GTK_BUTTONS_CLOSE, "%s", message ? message : "");
     gtk_dialog_run(GTK_DIALOG(dialog));
     gtk_widget_destroy(dialog);
+}
+
+static void on_correlations(GtkButton *button,gpointer data)
+{
+    (void)button;HostManager *m=data;
+    GtkWidget *search=g_object_get_data(G_OBJECT(m->window),"host-search");
+    const gchar *query=search?gtk_entry_get_text(GTK_ENTRY(search)):"";
+    gchar *pattern=*query?g_strdup_printf("*%s*",query):NULL;
+    gchar *result=host_analyzer_correlations(m->app,pattern);
+    gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(m->details)),result,-1);
+    g_free(result);g_free(pattern);
+}
+
+static void on_policy_edit(GtkButton *button,gpointer data)
+{
+    (void)button;HostManager *m=data;
+    gchar *name=host_manager_selected_name(m);
+    if(!name) {host_manager_message(m,"Select a host first.");return;}
+    HostPolicy policy;host_policy_get(m->app,name,&policy);
+    GtkWidget *dialog=gtk_dialog_new_with_buttons("Host Policy",GTK_WINDOW(m->window),
+        GTK_DIALOG_MODAL|GTK_DIALOG_DESTROY_WITH_PARENT,"Cancel",GTK_RESPONSE_CANCEL,
+        "Reset",GTK_RESPONSE_REJECT,"Save",GTK_RESPONSE_ACCEPT,NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(dialog),"session-dialog");
+    GtkWidget *content=gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    gtk_style_context_add_class(gtk_widget_get_style_context(content),"session-dialog");
+    GtkWidget *grid=gtk_grid_new();gtk_grid_set_row_spacing(GTK_GRID(grid),8);gtk_grid_set_column_spacing(GTK_GRID(grid),12);
+    gtk_container_set_border_width(GTK_CONTAINER(grid),12);gtk_container_add(GTK_CONTAINER(content),grid);
+    gtk_grid_attach(GTK_GRID(grid),gtk_label_new(name),0,0,2,1);
+    GtkWidget *role=gtk_combo_box_text_new(),*expectation=gtk_combo_box_text_new();
+    for(guint i=0;host_policy_roles[i];i++) {gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(role),host_policy_roles[i]);if(!strcmp(policy.role,host_policy_roles[i]))gtk_combo_box_set_active(GTK_COMBO_BOX(role),i);}
+    for(guint i=0;host_policy_expectations[i];i++) {gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(expectation),host_policy_expectations[i]);if(!strcmp(policy.expectation,host_policy_expectations[i]))gtk_combo_box_set_active(GTK_COMBO_BOX(expectation),i);}
+    gtk_grid_attach(GTK_GRID(grid),gtk_label_new("Role"),0,1,1,1);gtk_grid_attach(GTK_GRID(grid),role,1,1,1,1);
+    gtk_grid_attach(GTK_GRID(grid),gtk_label_new("Expected availability"),0,2,1,1);gtk_grid_attach(GTK_GRID(grid),expectation,1,2,1,1);
+    GtkWidget *note=gtk_label_new("Metadata only: collection and event recording continue. Missing telemetry does not prove an outage.");
+    gtk_label_set_line_wrap(GTK_LABEL(note),TRUE);gtk_label_set_max_width_chars(GTK_LABEL(note),52);gtk_grid_attach(GTK_GRID(grid),note,0,3,2,1);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog),GTK_RESPONSE_CANCEL);gtk_widget_show_all(dialog);
+    gint response=gtk_dialog_run(GTK_DIALOG(dialog));GError *error=NULL;gboolean changed=FALSE;
+    if(response==GTK_RESPONSE_ACCEPT) {
+        gchar *r=gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(role)),*e=gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(expectation));
+        if(r && e) changed=host_policy_set(m->app,name,r,e,&error);
+        g_free(r);g_free(e);
+    } else if(response==GTK_RESPONSE_REJECT) changed=host_policy_remove(m->app,name,&error);
+    gtk_widget_destroy(dialog);
+    if(error) {host_manager_message(m,error->message);g_clear_error(&error);}
+    if(changed)host_manager_reload(m);
+    g_free(name);
+}
+
+/* Use the same dialog theme and store as the Host Policy editor. */
+static GtkWidget *policy_editor(HostManager *m,const char *title,GtkWidget **grid)
+{
+    GtkWidget *dialog=gtk_dialog_new_with_buttons(title,GTK_WINDOW(m->window),
+        GTK_DIALOG_MODAL|GTK_DIALOG_DESTROY_WITH_PARENT,"Cancel",GTK_RESPONSE_CANCEL,
+        "Remove",GTK_RESPONSE_REJECT,"Save",GTK_RESPONSE_ACCEPT,NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(dialog),"session-dialog");
+    GtkWidget *content=gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    gtk_style_context_add_class(gtk_widget_get_style_context(content),"session-dialog");
+    *grid=gtk_grid_new();gtk_grid_set_row_spacing(GTK_GRID(*grid),8);gtk_grid_set_column_spacing(GTK_GRID(*grid),12);
+    gtk_container_set_border_width(GTK_CONTAINER(*grid),12);gtk_container_add(GTK_CONTAINER(content),*grid);
+    gtk_dialog_set_default_response(GTK_DIALOG(dialog),GTK_RESPONSE_CANCEL);
+    return dialog;
+}
+static void policy_editor_row(GtkWidget *grid,const char *label,GtkWidget *widget,int row)
+{
+    GtkWidget *l=gtk_label_new(label);gtk_widget_set_halign(l,GTK_ALIGN_START);
+    gtk_grid_attach(GTK_GRID(grid),l,0,row,1,1);gtk_widget_set_hexpand(widget,TRUE);
+    gtk_grid_attach(GTK_GRID(grid),widget,1,row,1,1);
+}
+static void policy_editor_note(GtkWidget *grid,const char *note,int row)
+{
+    GtkWidget *label=gtk_label_new(note);gtk_label_set_line_wrap(GTK_LABEL(label),TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(label),60);gtk_label_set_xalign(GTK_LABEL(label),0);
+    gtk_grid_attach(GTK_GRID(grid),label,0,row,2,1);
+}
+static void on_service_edit(GtkButton *button,gpointer data)
+{
+    (void)button;HostManager *m=data;gchar *host=host_manager_selected_name(m);
+    if(!host){host_manager_message(m,"Select a host first.");return;}
+    GtkWidget *grid,*dialog=policy_editor(m,"Service Criticality",&grid);
+    policy_editor_note(grid,host,0);
+    GtkWidget *unit=gtk_entry_new(),*level=gtk_combo_box_text_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(unit),"example.service");gtk_entry_set_max_length(GTK_ENTRY(unit),255);
+    for(guint i=0;host_service_levels[i];i++)gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(level),host_service_levels[i]);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(level),2);
+    policy_editor_row(grid,"Exact unit",unit,1);policy_editor_row(grid,"Criticality",level,2);
+    gchar *rules=host_service_list(m->app,host);policy_editor_note(grid,rules,3);g_free(rules);
+    policy_editor_note(grid,"Normal, high and critical trigger event reports. Low and ignored remain in history. Remote unit state is not collected in this release. Remove resets the entered unit to normal.",4);
+    gtk_widget_show_all(dialog);gint response=gtk_dialog_run(GTK_DIALOG(dialog));GError *error=NULL;gboolean changed=FALSE;
+    if(response==GTK_RESPONSE_ACCEPT || response==GTK_RESPONSE_REJECT) {
+        gchar *severity=gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT(level));
+        changed=host_service_set(m->app,host,gtk_entry_get_text(GTK_ENTRY(unit)),response==GTK_RESPONSE_REJECT?NULL:severity,&error);g_free(severity);
+    }
+    gtk_widget_destroy(dialog);if(error){host_manager_message(m,error->message);g_clear_error(&error);}if(changed)host_manager_reload(m);g_free(host);
+}
+static void on_maintenance_edit(GtkButton *button,gpointer data)
+{
+    (void)button;HostManager *m=data;gchar *host=host_manager_selected_name(m);
+    if(!host){host_manager_message(m,"Select a host first.");return;}
+    GtkWidget *grid,*dialog=policy_editor(m,"Host Maintenance",&grid);
+    policy_editor_note(grid,host,0);
+    gchar *summary=host_maintenance_list(m->app,host);policy_editor_note(grid,summary,1);g_free(summary);
+    GtkWidget *start=gtk_entry_new(),*end=gtk_entry_new(),*duration=gtk_spin_button_new_with_range(1,43200,1),*reason=gtk_entry_new();
+    gtk_entry_set_placeholder_text(GTK_ENTRY(start),"YYYY-MM-DDTHH:MM:SSZ (optional)");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(end),"YYYY-MM-DDTHH:MM:SSZ (optional)");
+    gtk_entry_set_max_length(GTK_ENTRY(start),20);gtk_entry_set_max_length(GTK_ENTRY(end),20);gtk_entry_set_max_length(GTK_ENTRY(reason),255);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(duration),60);
+    policy_editor_row(grid,"Start UTC",start,2);policy_editor_row(grid,"End UTC",end,3);
+    policy_editor_row(grid,"Minutes if starting now",duration,4);policy_editor_row(grid,"Reason",reason,5);
+    policy_editor_note(grid,"Leave both UTC fields empty to start now. Otherwise fill both. Save replaces the existing window; Remove clears it. Collection and history continue during maintenance.",6);
+    gtk_widget_show_all(dialog);gint response=gtk_dialog_run(GTK_DIALOG(dialog));GError *error=NULL;gboolean changed=FALSE;
+    if(response==GTK_RESPONSE_ACCEPT) {
+        const char *a=gtk_entry_get_text(GTK_ENTRY(start)),*b=gtk_entry_get_text(GTK_ENTRY(end));gint64 from,to;
+        if(!*a && !*b){from=time(NULL);to=from+(gint64)gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(duration))*60;}
+        else if(!host_maintenance_parse_utc(a,&from)||!host_maintenance_parse_utc(b,&to)){from=to=0;}
+        changed=host_maintenance_set(m->app,host,from,to,gtk_entry_get_text(GTK_ENTRY(reason)),&error);
+    } else if(response==GTK_RESPONSE_REJECT)changed=host_maintenance_clear(m->app,host,&error);
+    gtk_widget_destroy(dialog);if(error){host_manager_message(m,error->message);g_clear_error(&error);}if(changed)host_manager_reload(m);g_free(host);
 }
 
 static void on_ssh_test_complete(AppContext *app, const HostSSHResult *result, gpointer data)
@@ -404,6 +530,15 @@ static void on_report_settings(GtkButton *button, gpointer data)
     gtk_widget_destroy(d);
 }
 
+static void on_show_trends(GtkWidget *widget, gpointer data)
+{
+    (void)widget;
+    HostManager *m=data;
+    gchar *name=host_manager_selected_name(m);
+    host_trends_manager_show_host(m->app,name?name:"*");
+    g_free(name);
+}
+
 static void on_destroy(GtkWidget *widget, gpointer data)
 {
     (void)widget;
@@ -454,12 +589,12 @@ void host_analysis_manager_show(AppContext *app)
 
     GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
     gtk_box_pack_start(GTK_BOX(root), paned, TRUE, TRUE, 0);
-    m->store = gtk_list_store_new(HOST_COL_COUNT, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_UINT);
+    m->store = gtk_list_store_new(HOST_COL_COUNT, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_STRING, G_TYPE_UINT);
     GtkWidget *tree = gtk_tree_view_new_with_model(GTK_TREE_MODEL(m->store));
     g_object_unref(m->store);
     g_object_set_data(G_OBJECT(m->window), "host-tree", tree);
     const struct { const char *title; gint column; } columns[] = {
-        { "Hostname", HOST_COL_NAME }, { "Sources", HOST_COL_SOURCES }, { "State", HOST_COL_STATE }
+        { "Hostname", HOST_COL_NAME }, { "Sources", HOST_COL_SOURCES }, { "State", HOST_COL_STATE }, { "Role", HOST_COL_ROLE }, { "Expected", HOST_COL_EXPECTED }
     };
     for (guint i = 0; i < G_N_ELEMENTS(columns); ++i) {
         GtkCellRenderer *r = gtk_cell_renderer_text_new();
@@ -485,7 +620,7 @@ void host_analysis_manager_show(AppContext *app)
     gtk_style_context_add_class(gtk_widget_get_style_context(right), "session-dialog");
     gtk_container_add(GTK_CONTAINER(right), m->details);
     gtk_paned_pack2(GTK_PANED(paned), right, TRUE, FALSE);
-    gtk_paned_set_position(GTK_PANED(paned), 370);
+    gtk_paned_set_position(GTK_PANED(paned), 540);
     g_signal_connect(search, "search-changed", G_CALLBACK(on_filter_changed), m);
     g_signal_connect(source_filter, "changed", G_CALLBACK(on_filter_changed), m);
 
@@ -527,7 +662,8 @@ void host_analysis_manager_show(AppContext *app)
     gtk_box_pack_start(GTK_BOX(root),reports,FALSE,FALSE,0);
     const struct { const char *label; GCallback cb; } report_actions[]={
         {"Report Settings",G_CALLBACK(on_report_settings)}, {"Report Status",G_CALLBACK(on_report_status)},
-        {"Analyze Selected",G_CALLBACK(on_report_analyze)}, {"Analyze All",G_CALLBACK(on_report_analyze)}
+        {"Analyze Selected",G_CALLBACK(on_report_analyze)}, {"Analyze All",G_CALLBACK(on_report_analyze)},
+        {"Trends",G_CALLBACK(on_show_trends)}, {"Host Policy",G_CALLBACK(on_policy_edit)}
     };
     for(guint i=0;i<G_N_ELEMENTS(report_actions);i++) {
         GtkWidget *b=gtk_button_new_with_label(report_actions[i].label);
@@ -535,6 +671,16 @@ void host_analysis_manager_show(AppContext *app)
         g_signal_connect(b,"clicked",report_actions[i].cb,m);
         gtk_box_pack_start(GTK_BOX(reports),b,TRUE,TRUE,0);
     }
+    GtkWidget *policy_actions=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,6);
+    gtk_box_pack_start(GTK_BOX(root),policy_actions,FALSE,FALSE,0);
+    GtkWidget *services=gtk_button_new_with_label("Service Criticality"),*maintenance=gtk_button_new_with_label("Maintenance");
+    g_signal_connect(services,"clicked",G_CALLBACK(on_service_edit),m);
+    g_signal_connect(maintenance,"clicked",G_CALLBACK(on_maintenance_edit),m);
+    gtk_box_pack_start(GTK_BOX(policy_actions),services,TRUE,TRUE,0);gtk_box_pack_start(GTK_BOX(policy_actions),maintenance,TRUE,TRUE,0);
+    GtkWidget *correlations=gtk_button_new_with_label("Correlations");
+    gtk_widget_set_tooltip_text(correlations,"Show cross-host event candidates in the details pane (hostname search scope; peers may be outside filter)");
+    g_signal_connect(correlations,"clicked",G_CALLBACK(on_correlations),m);
+    gtk_box_pack_start(GTK_BOX(policy_actions),correlations,TRUE,TRUE,0);
     gtk_widget_show_all(m->window);
     host_manager_reload(m);
 }

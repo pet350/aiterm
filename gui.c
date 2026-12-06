@@ -24,6 +24,7 @@
 #include "menu.h"
 #include "gemini.h"
 #include "autoexec.h"
+#include "file_upload.h"
 
 // Initialize local command cache
 void init_local_cmd_history(AppContext *app) {
@@ -41,6 +42,7 @@ void init_local_cmd_history(AppContext *app) {
     app->local.history_index = 0;
     app->local.history_temp_entry = NULL;
 
+    g_free(lt_pl);    
     g_free(cy);
     g_free(yl);
     g_free(gr);
@@ -65,6 +67,7 @@ void init_token_tracker(AppContext *app) {
     app->tokens.max = 1000000;   // Default 1M token budget (e.g., Gemini 1.5 Pro)
     app->tokens.last = 0;       // No transactions processed yet
 
+    g_free(lt_pl);
     g_free(cy);
     g_free(yl);
     g_free(gr);
@@ -217,6 +220,23 @@ void apply_custom_theme() {
         /* Delta-2: Host Analysis detail view, scoped to existing manager theme. */
         ".session-dialog textview, .session-dialog textview text { background-color: #1a1a1a; color: #ffffff; }"
         ".session-dialog scrolledwindow { background-color: #141414; }"
+
+        /* File chooser internals: same palette as manager windows, scoped to uploads. */
+        ".file-upload-dialog filechooser, .file-upload-dialog headerbar, "
+        ".file-upload-dialog actionbar, .file-upload-dialog toolbar, "
+        ".file-upload-dialog viewport { background-color: #141414; background-image: none; color: #ffffff; }"
+        ".file-upload-dialog placessidebar, .file-upload-dialog list, "
+        ".file-upload-dialog treeview, .file-upload-dialog row { background-color: #1a1a1a; color: #ffffff; }"
+        ".file-upload-dialog label { color: #ffffff; }"
+        ".file-upload-dialog button { background-image: none; color: #ff9f0a; }"
+        ".file-upload-dialog button label { color: #ff9f0a; }"
+        ".file-upload-dialog button:hover, .file-upload-dialog button:hover label, "
+        ".file-upload-dialog button:active, .file-upload-dialog button:active label { color: #00FF00; }"
+        ".file-upload-dialog treeview:selected, .file-upload-dialog row:selected { background-color: #00FF00; background-image: none; color: #000000; }"
+        ".file-upload-dialog row:selected label, .file-upload-dialog row:selected image { color: #000000; }"
+        ".file-upload-dialog entry { background-image: none; }"
+        ".file-upload-dialog button:disabled, .file-upload-dialog button:disabled label, "
+        ".file-upload-dialog row:disabled, .file-upload-dialog row:disabled label { color: #777777; }"
 
         /* 5. Main Notebook container and tabs */
         "notebook { background-color: rgba(20, 20, 20, 0.6); border: none; }"
@@ -493,6 +513,8 @@ void on_tab_changed(GtkNotebook *notebook, GtkWidget *page, guint page_num, gpoi
             tab_report_source = g_timeout_add(TAB_REPORT_SETTLE_MS, tab_report_fire, app);
         }
     }
+
+    g_free(lt_pl);
     g_free(cy);
     g_free(yl);
     g_free(gr);
@@ -577,6 +599,7 @@ void add_terminal_tab(AppContext *app) {
     gtk_notebook_set_current_page(GTK_NOTEBOOK(app->gui.notebook), index);
     gtk_widget_grab_focus(new_terminal);
 
+    g_free(lt_pl);
     g_free(cy);
     g_free(yl);
     g_free(gr);
@@ -645,43 +668,58 @@ void on_tab_close_clicked(GtkButton *button, gpointer user_data) {
 
 void on_upload_clicked(GtkButton *button, gpointer data) {
     AppContext *app = (AppContext *)data;
-    GtkWidget *dialog = gtk_file_chooser_dialog_new("Analyze File",
-                                                    GTK_WINDOW(app->gui.window),
-                                                    GTK_FILE_CHOOSER_ACTION_OPEN,
-                                                    "_Cancel", GTK_RESPONSE_CANCEL,
-                                                    "_Open", GTK_RESPONSE_ACCEPT,
-                                                    NULL);
 
-    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
-        char *filename = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
-        char *file_text = read_file_to_string(filename);
+    char *lt_pl   = g_strdup(app->ansi.lt_purple);
+    char *cy      = g_strdup(app->ansi.cyan);
+    char *yl      = g_strdup(app->ansi.yellow);
+    char *gr      = g_strdup(app->ansi.green);
+    char *red     = g_strdup(app->ansi.red);
+    char *nml     = g_strdup(app->ansi.normal);
 
-        if (file_text) {
-            char *prompt = g_strdup_printf("FILE ANALYSIS (%s):\n\n%s", filename, file_text);
+    (void)button;
+    DEBUG_PRINT("[ %sDEBUG%s ] [%sUpload%s] %sCallback Started.%s\n",
+	lt_pl, nml, cy, nml, gr, nml);
 
-            if (!g_atomic_int_compare_and_exchange(&app->sys.is_processing, 0, 1)) {
-                write_to_ai_pane(app, "System: ", "AI is already busy. File analysis deferred.", "cmd_tag", "cmd_tag");
-                g_free(prompt);
-                g_free(file_text);
-                g_free(filename);
-                gtk_widget_destroy(dialog);
-                return;
-            }
+    file_upload_show_chooser((AppContext *)data);
+    g_free(lt_pl);
+    g_free(cy);
+    g_free(yl);
+    g_free(gr);
+    g_free(red);
+    g_free(nml);
 
-            AIThreadData *td = g_malloc0(sizeof(AIThreadData));
-            td->app = app;
-            td->prompt = prompt;
-            td->terminal_context = terminal_capture_context(app);
-            g_thread_unref(g_thread_new("ai_worker", (GThreadFunc)ai_thread_func, td));
+}
 
-            append_ai_text(app, "System: ", "system_tag");
-            append_ai_text(app, " Uploading file for analysis...\n", "body_tag");
+void upload_event_trace(GtkWidget *widget, GdkEvent *event, gpointer data)
+{
+    AppContext *app = (AppContext *)data;
 
-            free(file_text);
-        }
-        g_free(filename);
+    char *lt_pl   = g_strdup(app->ansi.lt_purple);
+    char *cy      = g_strdup(app->ansi.cyan);
+    char *yl      = g_strdup(app->ansi.yellow);
+    char *gr      = g_strdup(app->ansi.green);
+    char *red     = g_strdup(app->ansi.red);
+    char *nml     = g_strdup(app->ansi.normal);
+
+    (void)data;
+
+    if (event->type == GDK_BUTTON_PRESS ||
+        event->type == GDK_BUTTON_RELEASE) {
+
+        DEBUG_PRINT("[ %sDEBUG%s ] [%sUPLOAD EVENT%s] %sType=[%s%s%s] Sensitive=[%s%d%s] Mapped=[%s%d%s]%s\n",
+	    lt_pl, nml, cy, nml, gr,
+            yl, event->type == GDK_BUTTON_PRESS ? "PRESS" : "RELEASE", gr,
+            red, gtk_widget_is_sensitive(widget), gr,
+            red, gtk_widget_get_mapped(widget), gr, nml);
     }
-    gtk_widget_destroy(dialog);
+
+    g_free(lt_pl);
+    g_free(cy);
+    g_free(yl);
+    g_free(gr);
+    g_free(red);
+    g_free(nml);
+
 }
 
 gboolean on_notebook_button_press(GtkWidget *widget, GdkEventButton *event, gpointer user_data) {
@@ -1228,6 +1266,12 @@ void setup_gui(AppContext *app) {
     GtkWidget *bottom_hbox = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 5);
     gtk_box_pack_start(GTK_BOX(main_vbox), bottom_hbox, FALSE, FALSE, 5);
 
+    /* Keep upload away from the variable-width status label and icon-only
+     * button cluster. Use the same ordinary GtkButton as the test harness. */
+    GtkWidget *upload_btn = file_upload_create_button(app, G_CALLBACK(on_upload_clicked));
+    g_signal_connect(upload_btn, "event-after", G_CALLBACK(upload_event_trace), app);
+    gtk_box_pack_start(GTK_BOX(bottom_hbox), upload_btn, FALSE, FALSE, 5);
+
     app->gui.entry = gtk_entry_new();
     apply_block_cursor_to_input(app->gui.entry);
     gtk_entry_set_placeholder_text(GTK_ENTRY(app->gui.entry), "Ask AI...");
@@ -1251,13 +1295,10 @@ void setup_gui(AppContext *app) {
     g_signal_connect(app->gui.entry, "activate", G_CALLBACK(on_input_activate), app);
     g_signal_connect(G_OBJECT(app->gui.entry), "key-press-event", G_CALLBACK(on_entry_key_press), app);
 
-    GtkWidget *upload_btn = gtk_button_new_from_icon_name("mail-attachment-symbolic", GTK_ICON_SIZE_BUTTON);
-    gtk_widget_set_tooltip_text(upload_btn, "Upload file for AI analysis");
-    gtk_style_context_add_class(gtk_widget_get_style_context(upload_btn), "flat");
-    g_signal_connect(upload_btn, "clicked", G_CALLBACK(on_upload_clicked), app);
-    gtk_box_pack_start(GTK_BOX(bottom_hbox), upload_btn, FALSE, FALSE, 5);
-
     app->gui.status_label = gtk_label_new("Ready");
+    gtk_label_set_ellipsize(GTK_LABEL(app->gui.status_label), PANGO_ELLIPSIZE_END);
+    gtk_label_set_width_chars(GTK_LABEL(app->gui.status_label), 16);
+    gtk_label_set_max_width_chars(GTK_LABEL(app->gui.status_label), 24);
     gtk_box_pack_start(GTK_BOX(bottom_hbox), app->gui.status_label, FALSE, FALSE, 5);
 
     // 4. Force state engine visual refresh adjustments

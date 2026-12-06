@@ -16,6 +16,7 @@
 
 #include "gui.h"
 #include "ai_retry.h"
+#include "file_upload.h"
 #include "commands.h"
 #include "utils.h"
 #include "update.h"
@@ -133,7 +134,14 @@ static void ai_retry_backoff(double seconds) {
     if (seconds <= 0.0)
         return;
 
-    g_usleep((gulong)(seconds * 1000000.0));
+    if (!file_upload_worker_active()) { g_usleep((gulong)(seconds * 1000000.0)); return; }
+    /* Cancellation is checked every 100ms, including provider backoff. */
+    if (seconds > 60.0) seconds = 60.0;
+    while (seconds > 0 && !file_upload_cancelled()) {
+        double step = seconds > 0.1 ? 0.1 : seconds;
+        g_usleep((gulong)(step * 1000000.0));
+        seconds -= step;
+    }
 }
 
 gboolean ai_retry_is_transient_error(long http_status, const char *response_body) {
@@ -167,6 +175,7 @@ char* ai_retry_execute_with_retry(AppContext *app,
                                  long *out_http_code) {
     int max_attempts = app->retry_config.max_retries ? app->retry_config.max_retries : 3;
     double base_delay = app->retry_config.delay_sec ? app->retry_config.delay_sec : 2.0;
+    if (file_upload_worker_active()) max_attempts = CLAMP(max_attempts, 1, 3);
 
     char *raw_response = NULL;
     long http_code = 0;
@@ -178,7 +187,7 @@ char* ai_retry_execute_with_retry(AppContext *app,
     char *red   = g_strdup(app->ansi.red);
     char *nml   = g_strdup(app->ansi.normal);
 
-    for (int attempt = 1; attempt <= max_attempts; attempt++) {
+    for (int attempt = 1; attempt <= max_attempts && !file_upload_cancelled(); attempt++) {
         if (raw_response) {
             free(raw_response);
             raw_response = NULL;
@@ -190,7 +199,7 @@ char* ai_retry_execute_with_retry(AppContext *app,
         // Success condition (HTTP 200 and no embedded error body)
         if (http_code == 200 && !is_quota_or_ratelimit_error(http_code, raw_response)) {
             if (out_http_code) *out_http_code = http_code;
-            return raw_response;
+            break;
         }
 
         // Check if we hit quota limits or rate limits
@@ -227,6 +236,7 @@ char* ai_retry_execute_with_retry(AppContext *app,
         }
     }
 
+    if (file_upload_cancelled() || http_code == 0) { free(raw_response); raw_response = NULL; http_code = 0; }
     if (out_http_code) *out_http_code = http_code;
 
     g_free(lt_pl);

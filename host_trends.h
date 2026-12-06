@@ -22,4 +22,10 @@ gboolean host_trend_stats(const HostTrendSeries *, HostTrendStats *);
 
 gboolean host_trend_pressure(const HostTrendSeries *, double, gint64, HostTrendStats *);
 
+/* Parse explicit Counter32/Counter64 types; never guess from gauges or labels. */
+gboolean host_counter_parse(const char *, const char *, const char *, guint *, guint64 *);
+HostCounterTrend *host_counter_trend_new(const char *, const char *);
+void host_counter_trend_free(gpointer);
+void host_counter_trend_add(HostCounterTrend *, gint64, guint, guint64, gint64);
+
 #endif

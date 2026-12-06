@@ -18,6 +18,7 @@
 #include "host_db.h"
 #include "host_analyzer.h"
 #include "host_analysis.h"
+#include "host_policy.h"
 #include "host_linux_remote.h"
 
 static void read_local_host(HostDetails *host)
@@ -93,6 +94,7 @@ static void read_local_host(HostDetails *host)
     }
 
     host->last_update = time(NULL);
+    host->local_collected_at = host->last_update;
 }
 
 /* Local systemd collector. This never runs SSH or modifies unit state.
@@ -189,6 +191,8 @@ static void host_analysis_refresh_local(AppContext *app)
         HostDetails previous = *host;
         *host = local_host; /* SNMP observations live in a separate array. */
         host->remote_linux_valid = previous.remote_linux_valid;
+        host->remote_linux_live = previous.remote_linux_live;
+        host->remote_linux_last_success = previous.remote_linux_last_success;
         host->remote_linux_result = previous.remote_linux_result;
         host->remote_linux_collected_at = previous.remote_linux_collected_at;
         g_strlcpy(host->remote_linux_kernel, previous.remote_linux_kernel, sizeof(host->remote_linux_kernel));
@@ -258,6 +262,9 @@ static void import_snmp(AppContext *app, gboolean persist_samples)
         g_strlcpy(o->label, m->label, sizeof(o->label));
         g_strlcpy(o->value, m->last_value, sizeof(o->value));
         o->sampled_at = m->last_updated;
+        o->sample_valid = m->sample_valid;
+        o->counter_bits = m->counter_bits;
+        o->counter_value = m->counter_value;
         o->host_index = host_index;
     }
     g_free(ctx->snmp_observations);
@@ -434,6 +441,7 @@ int host_analysis_init(AppContext *app)
         return -1;
     }
 
+    host_policy_init(app);
     context->initialized = TRUE;
     return 0;
 }
@@ -522,6 +530,7 @@ void host_analysis_shutdown(AppContext *app)
     g_free(context->snmp_observations);
     context->snmp_observations = NULL;
     context->snmp_observation_count = 0;
+    host_policy_destroy(app);
     pthread_cond_destroy(&context->condition);
     pthread_mutex_destroy(&context->mutex);
     context->initialized = FALSE;
@@ -671,6 +680,8 @@ gchar *host_analysis_format_filtered(AppContext *app, const char *pattern, guint
             host->swap_used, host->swap_total, host->disk_used, host->disk_total,
             host->uptime_seconds);
         g_free(source);
+        gchar *policy = host_policy_describe(app, host->hostname);
+        g_string_append(out, policy); g_free(policy);
         if (host->source_flags & HOST_COLLECTOR_SSH) {
             gchar *remote = host_analysis_format_host(host);
             const gchar *section = strstr(remote, "\nRemote Linux (SSH):");
@@ -684,8 +695,10 @@ gchar *host_analysis_format_filtered(AppContext *app, const char *pattern, guint
             if (host->systemd_result == HOST_COLLECT_OK) {
                 g_string_append_printf(out, "Failed services: %d (systemd, collected)\n",
                                        host->failed_services);
-                for (guint j = 0; j < host->systemd_failed_stored; ++j)
-                    g_string_append_printf(out, "  Failed unit: %s\n", host->systemd_failed_units[j]);
+                for (guint j = 0; j < MIN(host->systemd_failed_stored,HOST_SYSTEMD_MAX_FAILED); ++j) {
+                    char level[16];host_service_get(app,host->hostname,host->systemd_failed_units[j],level);
+                    g_string_append_printf(out, "  Failed unit: %s [severity=%s]\n", host->systemd_failed_units[j],level);
+                }
                 if ((guint)host->failed_services > host->systemd_failed_stored)
                     g_string_append_printf(out, "  ... %u additional failed units omitted\n",
                         (guint)host->failed_services - host->systemd_failed_stored);

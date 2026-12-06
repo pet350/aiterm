@@ -183,7 +183,7 @@ const char* get_help_text() {
         "Ctrl + Tab", "Cycle focus (Input -> Active Tab -> AI View)",
         "Mouse Interactions:", " ",
         "Right-Click", "Pop up context menu (New Tab / Copy / Paste)",
-        "Paperclip", "Launch file-chooser to upload to AI",
+        "Upload / File > Analyze File", "Launch file chooser to upload to AI",
         "Copy Icon", "Copy the complete AI string contents",
 	"Policy Manipulation", " ",
 	"policy", " policy <function>",
