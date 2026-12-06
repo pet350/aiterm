@@ -1,0 +1,2 @@
+# 0.9.14-zeta-4d
+Based on user-modified zeta-4c. Adds global Host Analysis toggle, menu synchronization, configuration and idle integration. Existing worker threads wait on the condition variable while disabled; scheduled SSH callbacks skip collection, SNMP imports and manual refresh are gated. In-flight work may complete. Independent SNMP polling and database history remain available. Use /save config to persist the runtime choice. No AI reporting changes. Full build/runtime testing pending.
