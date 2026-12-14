@@ -13,12 +13,12 @@
 void upload_button_mapped(GtkWidget *widget, gpointer data) {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     (void)data;
     GtkAllocation allocation;
@@ -31,67 +31,49 @@ void upload_button_mapped(GtkWidget *widget, gpointer data) {
 	red, allocation.x, allocation.y, allocation.width, 
 	allocation.height, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 }
 
 static void upload_button_pressed(GtkButton *button, gpointer data) {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     (void)button; (void)data;
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sUPLOAD BUTTON%s] %spressed%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 static void upload_button_released(GtkButton *button, gpointer data) {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     (void)button; (void)data;
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sUPLOAD BUTTON%s] %sreleased%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 GtkWidget *file_upload_create_button(AppContext *app, GCallback clicked) {
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     GtkWidget *button = gtk_button_new_from_icon_name(
         "mail-attachment-symbolic", GTK_ICON_SIZE_BUTTON);
@@ -108,12 +90,6 @@ GtkWidget *file_upload_create_button(AppContext *app, GCallback clicked) {
 	red, id, gr,
 	red, (void *)button, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return button;
 }
@@ -121,36 +97,30 @@ GtkWidget *file_upload_create_button(AppContext *app, GCallback clicked) {
 static void chooser_destroyed(GtkWidget *widget, gpointer data) {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (app->file_upload.chooser == widget)
         app->file_upload.chooser = NULL;
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sUPLOAD%s] %sFile chooser destroyed.%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 static void chooser_response(GtkDialog *dialog, gint response, gpointer data) {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     gchar *filename = NULL;
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sUPLOAD%s] %sFile chooser response=[%s%d%s]%s.\n", 
@@ -171,24 +141,18 @@ static void chooser_response(GtkDialog *dialog, gint response, gpointer data) {
                          "system_tag", "body_tag");
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 void file_upload_show_chooser(AppContext *app) {
     if (!app) return;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sUPLOAD%s] %sChooser requested (active=[%s%d%s], chooser=[%s%p%s])%s.\n",
@@ -239,12 +203,6 @@ void file_upload_show_chooser(AppContext *app) {
 	lt_pl, nml, cy, nml, gr, 
         red, gtk_widget_get_mapped(dialog), gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 
 }

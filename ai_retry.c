@@ -91,12 +91,12 @@ double extract_recommended_delay(const char *raw_response, double default_delay_
 void ai_retry_init(AppContext *app) {
     if (!app) return;
 
-    char *lt_pl = g_strdup(app->ansi.lt_purple);
-    char *cy    = g_strdup(app->ansi.cyan);
-    char *yl    = g_strdup(app->ansi.yellow);
-    char *gr    = g_strdup(app->ansi.green);
-    char *red   = g_strdup(app->ansi.red);
-    char *nml   = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     // Initialize configuration parameters using gui.h layout
     app->retry_config.is_enabled = TRUE;
@@ -119,12 +119,6 @@ void ai_retry_init(AppContext *app) {
     DEBUG_PRINT("[%s DEBUG %s]: [%sMAIN%s] %sDone!%s AI Retry Handler Initialized%s\n",
 	lt_pl, nml, cy, nml, gr, yl, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 }
 
 /* Retry backoff executes in the provider worker thread. UI-facing provider
@@ -180,12 +174,12 @@ char* ai_retry_execute_with_retry(AppContext *app,
     char *raw_response = NULL;
     long http_code = 0;
 
-    char *lt_pl = g_strdup(app->ansi.lt_purple);
-    char *cy    = g_strdup(app->ansi.cyan);
-    char *yl    = g_strdup(app->ansi.yellow);
-    char *gr    = g_strdup(app->ansi.green);
-    char *red   = g_strdup(app->ansi.red);
-    char *nml   = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     for (int attempt = 1; attempt <= max_attempts && !file_upload_cancelled(); attempt++) {
         if (raw_response) {
@@ -239,12 +233,6 @@ char* ai_retry_execute_with_retry(AppContext *app,
     if (file_upload_cancelled() || http_code == 0) { free(raw_response); raw_response = NULL; http_code = 0; }
     if (out_http_code) *out_http_code = http_code;
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return raw_response;
 }

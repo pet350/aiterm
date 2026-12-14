@@ -740,12 +740,12 @@ static gboolean restore_on_main(gpointer data)
     HostAnalysisContext *ctx = &app->host_analysis;
     if (!ctx->initialized) return G_SOURCE_REMOVE;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     /* Schedules are only accessed on the main loop. Existing runtime changes win. */
     for (guint i=0; i<r->hosts->len; i++) {
@@ -807,12 +807,6 @@ static gboolean restore_on_main(gpointer data)
 	red, r->timings->len, gr, nml);
 
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return G_SOURCE_REMOVE;
 }
@@ -1204,7 +1198,7 @@ gboolean host_db_init(AppContext *app)
     db->reply_sources = g_ptr_array_new_with_free_func((GDestroyNotify)g_source_unref);
     db->schedule_overrides = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
     db->running=TRUE;
-    db->thread=g_thread_new("host-db",worker,app);
+    db->thread=g_thread_new(AITERM_THREAD_HOST_DB,worker,app);
     if (!db->thread) { db->running=FALSE; g_async_queue_unref(db->queue); db->queue=NULL; g_ptr_array_free(db->reply_sources, TRUE); g_hash_table_destroy(db->schedule_overrides); g_mutex_clear(&db->mutex); return FALSE; }
     return TRUE;
 }

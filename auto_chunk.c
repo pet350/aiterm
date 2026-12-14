@@ -19,23 +19,17 @@ gsize effective_max_chunk(const AppContext *app) {
     if (!app)
         return AITERM_AUTO_CHUNK_DEFAULT_MAX;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (app->chunk.max_chunk > 0) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sMax Chunk%s] %sReturning max chunk size [%s%zu%s] byte %s\n",
             lt_pl, nml, cy, nml, gr,
             red, app->chunk.max_chunk, gr, nml);
-        g_free(lt_pl);
-        g_free(cy);
-        g_free(yl);
-        g_free(gr);
-        g_free(red);
-        g_free(nml);
         return app->chunk.max_chunk;
     }
 
@@ -43,12 +37,6 @@ gsize effective_max_chunk(const AppContext *app) {
         lt_pl, nml, cy, nml, gr,
         red, AITERM_AUTO_CHUNK_DEFAULT_MAX, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return AITERM_AUTO_CHUNK_DEFAULT_MAX;
 }
@@ -59,12 +47,12 @@ gsize effective_overlap(const AppContext *app, gsize chunk_size) {
     if (!app)
         return 0;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     /* Never allow overlap to consume the entire chunk. */
     if (overlap >= chunk_size)
@@ -74,12 +62,6 @@ gsize effective_overlap(const AppContext *app, gsize chunk_size) {
 	lt_pl, nml, cy, nml, gr,
 	red, overlap, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return overlap;
 }
@@ -178,12 +160,12 @@ void auto_chunk_reset(AppContext *app) {
     if (!app)
         return;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sAutoChunk%s] %sResetting%s\n",
 	lt_pl, nml, cy, nml, red, nml); 
@@ -197,24 +179,18 @@ void auto_chunk_reset(AppContext *app) {
     app->chunk.total_bytes = 0;
     app->chunk.bytes_processed = 0;
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 }
 
 void auto_chunk_configure(AppContext *app, gsize max_chunk, gsize overlap) {
     if (!app)
         return;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (max_chunk == 0)
         max_chunk = AITERM_AUTO_CHUNK_DEFAULT_MAX;
@@ -231,12 +207,6 @@ void auto_chunk_configure(AppContext *app, gsize max_chunk, gsize overlap) {
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sAutoChunk%s] %sConfigured%s\n",
 	lt_pl, nml, cy, nml, red, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 }
 
 gboolean auto_chunk_needed(AppContext *app, const char *payload) {
@@ -258,12 +228,12 @@ GPtrArray *auto_chunk_payload_internal(AppContext *app, const char *payload, gsi
         return chunks;
     }
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (!app->chunk.initialized)
         auto_chunk_init(app);
@@ -273,7 +243,6 @@ GPtrArray *auto_chunk_payload_internal(AppContext *app, const char *payload, gsi
     if (!payload || !*payload) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sAUTOCHUNK%s] %sEmpty payload; %snothing to split.%s\n",
 	    lt_pl, nml, cy, nml, yl, red, nml);
-        g_free(lt_pl); g_free(cy); g_free(yl); g_free(gr); g_free(red); g_free(nml);
         return chunks;
     }
 
@@ -298,7 +267,6 @@ GPtrArray *auto_chunk_payload_internal(AppContext *app, const char *payload, gsi
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sAUTOCHUNK%s] %sPayload [%s%zu%s] bytes fits in one chunk.%s\n",
 	    lt_pl, nml, cy, nml, gr, 
 	    red,  total, gr, nml);
-        g_free(lt_pl); g_free(cy); g_free(yl); g_free(gr); g_free(red); g_free(nml);
         return chunks;
     }
 
@@ -369,12 +337,6 @@ GPtrArray *auto_chunk_payload_internal(AppContext *app, const char *payload, gsi
         red, max_chunk, gr, 
         red, app->chunk.overlap, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return chunks;
 }
@@ -396,23 +358,17 @@ void auto_chunk_shutdown(AppContext *app) {
         return;
     }
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     auto_chunk_reset(app);
     app->chunk.initialized = FALSE;
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sAutoChunk%s] %sShutdown.%s\n",
 	lt_pl, nml, cy, nml, yl, nml);    
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }

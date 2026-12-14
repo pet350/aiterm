@@ -185,8 +185,6 @@ static gpointer ai_provider_async_worker(gpointer data) {
     if (!job || !job->app)
         return NULL;
 
-    SET_THREAD_NAME("aiterm-provider");
-
     char *raw_response = NULL;
 
     /* A provider-change directive refresh has priority over normal requests,
@@ -254,7 +252,9 @@ static gboolean ai_provider_queue_async(AppContext *app,
     job->callback = callback;
     job->user_data = user_data;
 
-    GThread *thread = g_thread_new("aiterm-provider", ai_provider_async_worker, job);
+    const char *thread_name = directives ? AITERM_THREAD_DIRECTIVES :
+                              read_only ? AITERM_THREAD_REPORT : AITERM_THREAD_PROVIDER;
+    GThread *thread = g_thread_new(thread_name, ai_provider_async_worker, job);
     if (!thread) {
         g_free(job->prompt);
         g_free(job->terminal_context);
@@ -472,12 +472,12 @@ char *ai_provider_send_with_context_types(AppContext *app, const char *prompt,
     if (owns_snapshot)
         ai_provider_snapshot_begin(app);
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     char *RV = NULL;
 
@@ -518,12 +518,6 @@ char *ai_provider_send_with_context_types(AppContext *app, const char *prompt,
         app->chunk.complete = RV && !file_upload_cancelled();
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     if (owns_snapshot)
         ai_provider_snapshot_end();

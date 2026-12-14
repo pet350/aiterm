@@ -33,6 +33,7 @@
 #include "config.h"
 #include "menu.h"
 #include "snmp_manager.h"
+#include "snmp_forward.h"
 #include "snmp_manager_gui.h"
 #include "ai_provider.h"
 #include "provider_manager_gui.h"
@@ -46,6 +47,7 @@
 #include "host_linux_remote.h"
 #include "host_db.h"
 #include "host_trends_gui.h"
+#include "host_health.h"
 
 extern const char* HIGHLIGHT_STRING;
 extern const char* GENERAL_DIRECTIVES;
@@ -217,12 +219,12 @@ void parse_command_line_options(AppContext *app, int argc, char *argv[]) {
             print_version(app);
             load_config(app);
 
-            char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-            char *cy      = g_strdup(global_app->ansi.cyan);
-            char *yl      = g_strdup(global_app->ansi.yellow);
-            char *gr      = g_strdup(global_app->ansi.green);
-            char *red     = g_strdup(global_app->ansi.red);
-            char *nml     = g_strdup(global_app->ansi.normal);
+            const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+            const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+            const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+            const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+            const char *red G_GNUC_UNUSED = global_app->ansi.red;
+            const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
 	    app->sys.debug_mode = TRUE;            
             DEBUG_PRINT("[ %sDEBUG%s ]: [%sDecrypted%s] %sOPENAI_KEY:\t%s%s%s\n",
@@ -261,12 +263,6 @@ void parse_command_line_options(AppContext *app, int argc, char *argv[]) {
                 lt_pl, nml, cy, nml, gr,
 		red, app->database.db_pass, nml);
 
-	    g_free(lt_pl);
-	    g_free(cy);
-    	    g_free(yl);
-    	    g_free(gr);
-	    g_free(red);
-	    g_free(nml);
 
             exit(0);
         } else if (strncmp(argv[i], "--master=", 9) == 0) {
@@ -281,12 +277,12 @@ void parse_command_line_options(AppContext *app, int argc, char *argv[]) {
             print_version(app);
 	    app->sys.debug_mode = TRUE;
 
-            char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-            char *cy      = g_strdup(global_app->ansi.cyan);
-            char *yl      = g_strdup(global_app->ansi.yellow);
-            char *gr      = g_strdup(global_app->ansi.green);
-            char *red     = g_strdup(global_app->ansi.red);
-            char *nml     = g_strdup(global_app->ansi.normal);
+            const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+            const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+            const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+            const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+            const char *red G_GNUC_UNUSED = global_app->ansi.red;
+            const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
             if (encrypted) {
         	DEBUG_PRINT("[ %sDEEBUG%s ]: [%sCrypt%s] %sEncrypted string: %s%s%s\n", 
@@ -297,12 +293,6 @@ void parse_command_line_options(AppContext *app, int argc, char *argv[]) {
 			lt_pl, nml, cy, nml, red, nml, yl, nml);
             }
 
-            g_free(lt_pl);
-            g_free(cy);
-            g_free(yl);
-            g_free(gr);
-            g_free(red);
-            g_free(nml);
 
             exit(0);
        }
@@ -524,6 +514,18 @@ static void cmd_hosts_history(AppContext *app, const char *args)
     g_strfreev(words);
 }
 
+static void cmd_hosts_dashboard(AppContext *app,const char *args)
+{
+    (void)args;host_health_manager_show(app);
+}
+static void cmd_hosts_health(AppContext *app,const char *args)
+{
+    gchar *pattern=g_strdup(args?args:"");g_strstrip(pattern);
+    gchar *text=host_health_format(app,pattern);
+    write_to_ai_pane(app,"Infrastructure health: ",text,"system_tag","body_tag");
+    g_free(text);g_free(pattern);
+}
+
 static void cmd_hosts_charts(AppContext *app,const char *args)
 {
     gchar *pattern=g_strdup(args?args:"");
@@ -632,7 +634,9 @@ static void cmd_hosts_analyzer(AppContext *app, const char *args)
 static void cmd_hosts_events(AppContext *app, const char *args)
 {
     gchar *a=g_strdup(args?args:""); g_strstrip(a); gchar *r;
-    if (!strcmp(a,"clear")) { host_analyzer_clear(app); r=g_strdup("In-memory events cleared; database history retained.\n"); }
+    if (!strcmp(a,"clear")) { host_analyzer_clear(app); r=g_strdup("Buffered events cleared; database history retained. Checkpoint queued.\n"); }
+    else if(g_str_has_prefix(a,"ack ")) r=g_strdup(host_analyzer_ack_text(app,a+4)?"Event acknowledged locally; checkpoint queued. Does not resolve the underlying fault. See /hosts report status.":"Invalid or unavailable event ID. Use /hosts events to list IDs.");
+    else if(!strcmp(a,"pending") || g_str_has_prefix(a,"pending ")) r=host_analyzer_events_filtered(app,a[7]?a+8:"*",TRUE);
     else r=host_analyzer_events(app,a);
     write_to_ai_pane(app,"Hosts: ",r,"system_tag","body_tag"); g_free(r); g_free(a);
 }
@@ -709,8 +713,10 @@ static CommandRegistry registry[] = {
     {"hosts analyzer", "Local analyzer status/start/stop/run", cmd_hosts_analyzer},
     {"hosts analyze", "Queue read-only AI host analysis [hostname/glob]", cmd_hosts_analyze},
     {"hosts correlate", "Show recent cross-host event candidates [hostname/glob]", cmd_hosts_correlate},
-    {"hosts events", "List or clear local analyzer events [hostname/glob]", cmd_hosts_events},
+    {"hosts events", "List, acknowledge, or clear analyzer events [hostname/glob]", cmd_hosts_events},
     {"hosts db", "Host Analysis database status and retention cleanup", cmd_hosts_db},
+    {"hosts dashboard", "Open infrastructure health dashboard", cmd_hosts_dashboard},
+    {"hosts health", "Local infrastructure health summary [hostname/glob]", cmd_hosts_health},
     {"hosts charts", "Open native Host Trends Manager [hostname/glob]", cmd_hosts_charts},
     {"hosts trends", "Historical resource or SNMP counter rates [snmp] [hostname/glob] [1h|6h|24h|7d|30d]", cmd_hosts_trends},
     {"hosts history", "Query stored Host Analysis SSH history", cmd_hosts_history},
@@ -756,8 +762,10 @@ static CommandRegistry registry[] = {
     {"smart cache", "Smart Cache Toggle (on/off/status)", cmd_toggle_smart_cache},
     {"snmp cmd", "SNMP management: list, add, edit, delete, manager", handle_snmp_command},
     {"snmp dump", "Dump Raw SNMP data to AI pane", dump_raw_snmp_payload_to_ai_wrapper},
-    {"snmp enable", "Toggle send SNMP payload to AI (on/off/status)", cmd_toggle_snmp_payload},
-    {"snmp force", "Force flush SNMP payload to AI", cmd_force_snmp_flush}, 
+    {"snmp enable", "Master SNMP AI forwarding toggle (on/off/status)", cmd_toggle_snmp_payload},
+    {"snmp ai", "SNMP AI forwarding: status, on/off, auto on/off, interval, send, cancel, settings", snmp_forward_command},
+    {"snmp hold", "Temporary timeout protection (status/threshold/duration/resume)", snmp_hold_command},
+    {"snmp force", "Queue latest completed SNMP snapshot for AI (no extra poll)", cmd_force_snmp_flush},
     {"snmp poller", "SNMP Poller Service: start, stop, restart", handle_snmp_poller_command},
     {"snmp ticker", "Toggles SNMP Ticker (on/off/status)", cmd_toggle_snmp_ticker},
     {"provider", "Display AI provider [OpenAI/Gemini]", handle_provider_wrapper},
@@ -839,6 +847,9 @@ void handle_snmp_command(AppContext *app, const char *args) {
             g_free(formatted);
         }
         pthread_mutex_unlock(&app->SnmpContext.lock);
+        char *hold_status = snmp_hold_status(app);
+        append_ai_text(app, hold_status, "body_tag");
+        g_free(hold_status);
         return;
     }
 
@@ -926,11 +937,7 @@ void dump_raw_snmp_payload_to_ai_wrapper(AppContext *app, const char *args) {
 void cmd_force_snmp_flush(AppContext *app, const char *args) {
     (void)args;
     if (!app) return;
-    write_to_ai_pane(app, "System: ", "Forced SNMP payload flush", "ai_tag", "cmd_tag");
-    pthread_mutex_lock(&app->SnmpContext.lock);
-    app->SnmpContext.force_gemini_feed = TRUE;
-    pthread_cond_signal(&app->SnmpContext.poller_cond);
-    pthread_mutex_unlock(&app->SnmpContext.lock);
+    snmp_forward_request(app);
 }
 
 void cmd_snmp_manager_wrapper(AppContext *app, const char *args) {
@@ -958,7 +965,9 @@ void display_dynamic_help(AppContext *app) {
     // 1. First, find the longest command name
     int max_len = 0;
     int current_len=0;
-    for (int i = 0; registry[i].name != NULL; i++) {
+    int total;
+    for (int i = 0; registry[i].name != NULL; i++) {    
+        total = i + 1;
         int len = strlen(registry[i].name);
         if (len > max_len) max_len = len;
     }
@@ -967,7 +976,8 @@ void display_dynamic_help(AppContext *app) {
     //char format[32];
     //snprintf(format, sizeof(format), "%%-%ds : %%s\n", max_len + 2);
 
-    GString *help = g_string_new("--- Available Commands ---\n");
+    GString *help = g_string_new("--- Available Commands: ");
+    g_string_append_printf(help, "%d ---\n", total);
     for (int i = 0; registry[i].name != NULL; i++) {
         current_len = strlen(registry[i].name);
 	char *temp_name = g_strdup( (char *)registry[i].name);
@@ -1172,13 +1182,14 @@ void handle_list_models_wrapper(AppContext *app, const char *args) {
 
 void handle_reset_state_wrapper(AppContext *app, const char *args) {
     if (app->file_upload.job) { file_upload_cancel(app, NULL); return; }
+    if (app->SnmpContext.forward.job) { write_to_ai_pane(app, "SNMP: ", "Wait for the active SNMP analysis before resetting AI state.", "system_tag", "body_tag"); return; }
     if(app->host_report.in_flight) { write_to_ai_pane(app,"Host Report: ","Wait for the active host report before resetting AI state.","system_tag","body_tag"); return; }
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     write_to_ai_pane(app, "AI State:", "Reset processing state", "system_tag", "ai_tag");
     if (g_atomic_int_get(&app->sys.is_processing)) {
@@ -1192,12 +1203,6 @@ void handle_reset_state_wrapper(AppContext *app, const char *args) {
 		lt_pl, nml, cy, nml, gr, yl, gr, nml);
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     gemini_cache_invalidate(app);
 }
@@ -1236,7 +1241,7 @@ void cmd_session_new(AppContext *app, const char *args) {
     std->app = app;
     std->type = CMD_SESSION_NEW;
     std->arg = g_strdup(args ? args : "No description"); // Use the user's description
-    g_thread_new("session_new_worker", (GThreadFunc)session_db_worker, std);
+    g_thread_new(AITERM_THREAD_SESSION_NEW, (GThreadFunc)session_db_worker, std);
     gemini_cache_invalidate(app);
 }
 
@@ -1245,7 +1250,7 @@ void cmd_session_list(AppContext *app, const char *args) {
     std->app = app;
     std->type = CMD_SESSION_LIST;
     // No args needed for list
-    g_thread_new("session_list_worker", (GThreadFunc)session_db_worker, std);
+    g_thread_new(AITERM_THREAD_SESSION_LIST, (GThreadFunc)session_db_worker, std);
 }
 
 void cmd_session_show(AppContext *app, const char *args) {
@@ -1256,7 +1261,7 @@ void cmd_session_show(AppContext *app, const char *args) {
     // but we ensure the struct pointer is safe.
     std->arg = NULL;
 
-    g_thread_new("session_show_worker", (GThreadFunc)session_db_worker, std);
+    g_thread_new(AITERM_THREAD_SESSION_SHOW, (GThreadFunc)session_db_worker, std);
 }
 
 void cmd_session_description(AppContext *app, const char *args) {
@@ -1274,7 +1279,7 @@ void cmd_session_description(AppContext *app, const char *args) {
     std->app = app;
     std->type = CMD_SESSION_DESCRIPTION;
     std->arg = g_strdup(ptr);
-    g_thread_new("session_desc_worker", (GThreadFunc)session_db_worker, std);
+    g_thread_new(AITERM_THREAD_SESSION_DESC, (GThreadFunc)session_db_worker, std);
 }
 
 void cmd_session_load(AppContext *app, const char *args) {
@@ -1292,7 +1297,7 @@ void cmd_session_load(AppContext *app, const char *args) {
     std->app = app;
     std->type = CMD_SESSION_LOAD;
     std->arg = g_strdup(ptr); // The UUID to load
-    g_thread_new("session_load_worker", (GThreadFunc)session_db_worker, std);
+    g_thread_new(AITERM_THREAD_SESSION_LOAD, (GThreadFunc)session_db_worker, std);
     gemini_cache_invalidate(app);
 }
 
@@ -1321,7 +1326,7 @@ void cmd_session_delete(AppContext *app, const char *args) {
     std->type = CMD_SESSION_DELETE;
     std->arg = g_strdup(ptr); // Copy the UUID
 
-    g_thread_new("session_delete_worker", (GThreadFunc)session_db_worker, std);
+    g_thread_new(AITERM_THREAD_SESSION_DELETE, (GThreadFunc)session_db_worker, std);
 }
 
 void cmd_session_default(AppContext *app, const char *args) {
@@ -1349,7 +1354,7 @@ void cmd_session_default(AppContext *app, const char *args) {
         return;
     }
 
-    g_thread_new("session_default_worker", (GThreadFunc)session_db_worker, std);
+    g_thread_new(AITERM_THREAD_SESSION_DEFAULT, (GThreadFunc)session_db_worker, std);
 }
 
 void cmd_session_no_default(AppContext *app, const char *args) {
@@ -1357,61 +1362,49 @@ void cmd_session_no_default(AppContext *app, const char *args) {
     std->app = app;
     std->type = CMD_SESSION_NO_DEFAULT;
     // No arg needed
-    g_thread_new("session_no_default_worker", (GThreadFunc)session_db_worker, std);
+    g_thread_new(AITERM_THREAD_SESSION_NO_DEFAULT, (GThreadFunc)session_db_worker, std);
     write_to_ai_pane(app, "System: ", "No default session set", "ai_tag", "cmd_tag");
 }
 
 void cmd_session_manager_wrapper(AppContext *app, const char *args) {
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sCommands%s]: %sOpening Session Manager Window%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
     write_to_ai_pane(app, "System: ", "Opening session manager window", "ai_tag", "cmd_tag");
     open_session_manager_window(app);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 void cmd_history_manager_wrapper(AppContext *app, const char *args) {
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sCommands%s]: %sOpening History Manager Window%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
     write_to_ai_pane(app, "System: ", "Opening history manager window", "ai_tag", "cmd_tag");
     open_history_manager_window(app);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 void cmd_noisefilter_manager_wrapper(AppContext *app, const char *args) {
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sCommands%s]: %sOpening Noise Filter Manager Window%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
@@ -1419,56 +1412,38 @@ void cmd_noisefilter_manager_wrapper(AppContext *app, const char *args) {
     write_to_ai_pane(app, "System: ", "Opening noise filter manager window", "ai_tag", "cmd_tag");
     open_noise_filter_manager_window(app);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 void cmd_provider_manager_wrapper(AppContext *app, const char *args) {
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sCommands%s]: %sOpening AI Provider Manager Window%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
     write_to_ai_pane(app, "System: ", "Opening AI Provider Manager window", "ai_tag", "cmd_tag");
     open_provider_manager_window(app);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 void cmd_policy_manager_wrapper(AppContext *app, const char *args) {
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sCommands%s]: %sOpening Policy Manager Window%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
     write_to_ai_pane(app, "System: ", "Opening policy manager window", "ai_tag", "cmd_tag");
     open_policy_manager_window(app);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -1508,8 +1483,8 @@ void cmd_set_rpm(AppContext *app, const char *args) {
     ratelimit_init(&app->limiter, app->limiter.requests_per_minute);
 
     GString *status_report = g_string_new(": Requests per minute is set to");
-    char *rpm_val = g_malloc(8);
-    snprintf(rpm_val, 8, "%d", app->limiter.requests_per_minute);
+    char rpm_val[16];
+    snprintf(rpm_val, sizeof(rpm_val), "%d", app->limiter.requests_per_minute);
     g_string_append_printf(status_report, ":\t%s\n", rpm_val);
 
     write_to_ai_pane_wrapper(app, status_report->str);
@@ -1546,8 +1521,8 @@ void cmd_set_retry_times(AppContext *app, const char *args) {
                 app->retry_config.max_retries);
 
     GString *status_report = g_string_new(": Maximum retries is set to");
-    char *max_retries_val = g_malloc(8);
-    snprintf(max_retries_val, 8, "%d", app->retry_config.max_retries);
+    char max_retries_val[16];
+    snprintf(max_retries_val, sizeof(max_retries_val), "%d", app->retry_config.max_retries);
     g_string_append_printf(status_report, ":\t%s\n", max_retries_val);
 
     write_to_ai_pane_wrapper(app, status_report->str);
@@ -1586,8 +1561,8 @@ void cmd_set_retry_delay(AppContext *app, const char *args) {
                 app->retry_config.delay_sec);
 
     GString *status_report = g_string_new(": AutoReply delay is set to");
-    char *delay_sec_val = g_malloc(8);
-    snprintf(delay_sec_val, 8, "%d", app->retry_config.delay_sec);
+    char delay_sec_val[16];
+    snprintf(delay_sec_val, sizeof(delay_sec_val), "%d", app->retry_config.delay_sec);
     g_string_append_printf(status_report, ":\t%s seconds\n", delay_sec_val);
 
     write_to_ai_pane_wrapper(app, status_report->str);
@@ -1655,10 +1630,11 @@ void cmd_toggle_snmp_payload(AppContext *app, const char *args) {
         GString *msg = g_string_new(": Unknown parameter parsed: ");
         g_string_append_printf(msg, "%s ", ptr);
         write_to_ai_pane_wrapper(app, msg->str);
+        g_string_free(msg, TRUE);
         return;
     }
-    //gboolean state = (strstr(ptr, "on") != NULL);
-    app->SnmpContext.enable_gemini_feed = state;
+    if (app->idle.suspended) app->idle.saved_snmp_payload = state;
+    else snmp_forward_set_enabled(app, state);
     write_to_ai_pane_wrapper(app, app->SnmpContext.enable_gemini_feed ? ": Send SNMP Payloads Enabled" : ": Send SNMP Payloads Disabled");
     sync_toggle_ui_elements(app);
 }
@@ -1694,10 +1670,13 @@ void cmd_toggle_snmp_ticker(AppContext *app, const char *args) {
     //gboolean state = (strstr(ptr, "on") != NULL);
     app->sys.snmp_ticker_enabled = state;
     write_to_ai_pane_wrapper(app, state ? ": SNMP Ticker Enabled" : ": SNMP Ticker Disabled");
-    if (app->sys.snmp_ticker_enabled) {
-        app->gui.snmp_ticker_timer_id =
-        g_timeout_add(150, update_snmp_ticker_scroll, app);
-    } else {
+    if (state && !app->gui.snmp_ticker_timer_id) {
+        app->gui.snmp_ticker_timer_id = g_timeout_add(150, update_snmp_ticker_scroll, app);
+        g_source_set_name_by_id(app->gui.snmp_ticker_timer_id, "aiterm-snmp-ticker");
+        update_snmp_ticker_payload_wrapper(app);
+    } else if (!state && app->gui.snmp_ticker_timer_id) {
+        update_snmp_ticker_scroll(app);
+        g_source_remove(app->gui.snmp_ticker_timer_id);
         app->gui.snmp_ticker_timer_id = 0;
     }
     sync_toggle_ui_elements(app);

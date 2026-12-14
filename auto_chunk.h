@@ -25,14 +25,17 @@ gsize effective_overlap(const AppContext *app, gsize chunk_size);
 gsize utf8_safe_boundary(const char *payload, gsize start, gsize candidate);
 gsize find_natural_boundary(const char *payload, gsize start, gsize limit);
 gsize auto_chunk_request_budget(const AppContext *app);
+
 void auto_chunk_init(AppContext *app);
 void auto_chunk_reset(AppContext *app);
 void auto_chunk_configure(AppContext *app, gsize max_chunk, gsize overlap);
+void auto_chunk_shutdown(AppContext *app);
+
 gboolean auto_chunk_needed(AppContext *app, const char *payload);
+
 GPtrArray *auto_chunk_payload_internal(AppContext *app, const char *payload, gsize forced_max);
 GPtrArray *auto_chunk_payload(AppContext *app, const char *payload);
 GPtrArray *auto_chunk_payload_with_limit(AppContext *app, const char *payload, gsize max_bytes);
-void auto_chunk_shutdown(AppContext *app);
 
 #endif /* AUTO_CHUNK_H */
 

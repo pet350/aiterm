@@ -29,12 +29,12 @@
 // Initialize local command cache
 void init_local_cmd_history(AppContext *app) {
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sLocal Command Cache%s]%s Initializing%s\n",
 	lt_pl, nml, cy, nml, yl, nml);
@@ -42,23 +42,17 @@ void init_local_cmd_history(AppContext *app) {
     app->local.history_index = 0;
     app->local.history_temp_entry = NULL;
 
-    g_free(lt_pl);    
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 // Initialize token metric tracker variables
 void init_token_tracker(AppContext *app) {
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sToken Tracker%s] %sInitializing baseline metrics%s\n",
 	lt_pl, nml, cy, nml, yl, nml);
@@ -67,12 +61,6 @@ void init_token_tracker(AppContext *app) {
     app->tokens.max = 1000000;   // Default 1M token budget (e.g., Gemini 1.5 Pro)
     app->tokens.last = 0;       // No transactions processed yet
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -346,12 +334,12 @@ static gboolean on_window_key_press(GtkWidget *widget, GdkEventKey *event, gpoin
         }
     }
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     GtkWidget *next = NULL;
     if (app->gui.entry && gtk_widget_has_focus(app->gui.entry))
@@ -369,12 +357,6 @@ static gboolean on_window_key_press(GtkWidget *widget, GdkEventKey *event, gpoin
                     next == app->gui.gemini_view ? "AI pane" : "Input", nml);
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return TRUE;
 }
@@ -478,12 +460,12 @@ void tab_report_current_async(AppContext *app) {
 void on_tab_changed(GtkNotebook *notebook, GtkWidget *page, guint page_num, gpointer data) {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     // The page added inside our scroll windows is the scrolled window container.
     // We dig out its child to grab the pure active VteTerminal instance.
@@ -514,12 +496,6 @@ void on_tab_changed(GtkNotebook *notebook, GtkWidget *page, guint page_num, gpoi
         }
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -528,12 +504,12 @@ void on_tab_changed(GtkNotebook *notebook, GtkWidget *page, guint page_num, gpoi
 void add_terminal_tab(AppContext *app) {
     static int tab_counter = 0;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     // Safety check against exceeding MAX_TABS threshold
     gint current_count = gtk_notebook_get_n_pages(GTK_NOTEBOOK(app->gui.notebook));
@@ -599,12 +575,6 @@ void add_terminal_tab(AppContext *app) {
     gtk_notebook_set_current_page(GTK_NOTEBOOK(app->gui.notebook), index);
     gtk_widget_grab_focus(new_terminal);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 }
 
 // Added 0.9.6
@@ -613,12 +583,12 @@ void on_tab_close_clicked(GtkButton *button, gpointer user_data) {
     AppContext *app = (AppContext *)user_data;
     if (!app || !app->gui.notebook) return;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     // Retrieve the associated terminal container widget attached to this close button
     GtkWidget *term_scroll = GTK_WIDGET(g_object_get_data(G_OBJECT(button), "tab-page-child"));
@@ -657,36 +627,24 @@ void on_tab_close_clicked(GtkButton *button, gpointer user_data) {
         }
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 void on_upload_clicked(GtkButton *button, gpointer data) {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     (void)button;
     DEBUG_PRINT("[ %sDEBUG%s ] [%sUpload%s] %sCallback Started.%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
 
     file_upload_show_chooser((AppContext *)data);
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -694,12 +652,12 @@ void upload_event_trace(GtkWidget *widget, GdkEvent *event, gpointer data)
 {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     (void)data;
 
@@ -713,12 +671,6 @@ void upload_event_trace(GtkWidget *widget, GdkEvent *event, gpointer data)
             red, gtk_widget_get_mapped(widget), gr, nml);
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -762,12 +714,12 @@ void on_copy_clicked(GtkButton *button, gpointer data) {
 void set_icon(AppContext *app) {
     GError *icon_error = NULL;
 
-    char *lt_pl = g_strdup(global_app->ansi.lt_purple);
-    char *cy    = g_strdup(global_app->ansi.cyan);
-    char *yl    = g_strdup(global_app->ansi.yellow);
-    char *gr    = g_strdup(global_app->ansi.green);
-    char *red   = g_strdup(global_app->ansi.red);
-    char *nml   = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sICON TRACE%s] %sANSI strings allocated%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
@@ -802,12 +754,6 @@ void set_icon(AppContext *app) {
             g_error_free(icon_error);
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -970,30 +916,27 @@ gboolean update_snmp_ticker_scroll(gpointer user_data) {
 
     if (!app || !app->gui.snmp_ticker_label) return FALSE;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     // ADD THIS CHECK HERE:
     if (!app->sys.snmp_ticker_enabled) {
         // Set a static "disabled" message
         const char *disabled_text = "SNMP: Ticker Disabled";
-        char *new_text = g_strdup(disabled_text);
-
-        // Update payload to show disabled message
-        g_clear_pointer(&app->gui.snmp_ticker_text, g_free);
-        app->gui.snmp_ticker_text = new_text;
-
-        // Convert to UCS-4 for drawing
-        g_clear_pointer(&app->gui.snmp_ticker_chars, g_free);
-        if (app->gui.snmp_ticker_text) {
-            app->gui.snmp_ticker_chars = g_utf8_to_ucs4_fast(
-                app->gui.snmp_ticker_text, -1, &app->gui.snmp_ticker_len);
-        } else {
-            app->gui.snmp_ticker_len = 0;
+        if (g_strcmp0(app->gui.snmp_ticker_text, disabled_text) != 0 ||
+            !app->gui.snmp_ticker_chars) {
+            char *new_text = g_strdup(disabled_text);
+            glong new_len = 0;
+            gunichar *new_chars = g_utf8_to_ucs4_fast(new_text, -1, &new_len);
+            g_clear_pointer(&app->gui.snmp_ticker_text, g_free);
+            g_clear_pointer(&app->gui.snmp_ticker_chars, g_free);
+            app->gui.snmp_ticker_text = new_text;
+            app->gui.snmp_ticker_chars = new_chars;
+            app->gui.snmp_ticker_len = new_chars ? new_len : 0;
         }
 
         app->gui.snmp_ticker_offset = 0;
@@ -1038,12 +981,6 @@ gboolean update_snmp_ticker_scroll(gpointer user_data) {
 		lt_pl, nml, cy, nml, gr, nml);
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return TRUE;
 }
@@ -1051,12 +988,12 @@ gboolean update_snmp_ticker_scroll(gpointer user_data) {
 void update_snmp_ticker_payload(AppContext *app, const char *payload_summary) {
     if (!app) return;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     // Don't update payload if ticker is disabled
     if (!app->sys.snmp_ticker_enabled) {
@@ -1070,12 +1007,6 @@ void update_snmp_ticker_payload(AppContext *app, const char *payload_summary) {
     app->aiterm_runtime.ticker_completed = FALSE;
 
     /* Payload ownership lives entirely on the GTK/main thread. */
-    g_free(app->gui.snmp_ticker_text);
-    app->gui.snmp_ticker_text = NULL;
-    g_free(app->gui.snmp_ticker_chars);
-    app->gui.snmp_ticker_chars = NULL;
-    app->gui.snmp_ticker_len = 0;
-
     GString *ticker = g_string_new("  [SNMP PAYLOAD]: ");
     g_string_append(ticker, payload_summary ? payload_summary : "IDLE");
 
@@ -1084,6 +1015,9 @@ void update_snmp_ticker_payload(AppContext *app, const char *payload_summary) {
      * natural-size calculation. */
     g_string_append(ticker, "     ");
 
+    g_clear_pointer(&app->gui.snmp_ticker_text, g_free);
+    g_clear_pointer(&app->gui.snmp_ticker_chars, g_free);
+    app->gui.snmp_ticker_len = 0;
     app->gui.snmp_ticker_text = g_string_free(ticker, FALSE);
 
     /* Convert once per payload update instead of once per animation frame. */
@@ -1103,24 +1037,18 @@ void update_snmp_ticker_payload(AppContext *app, const char *payload_summary) {
 		red, (app->gui.snmp_ticker_text ? strlen(app->gui.snmp_ticker_text) : 0U), yl,
                 red, (size_t)app->gui.snmp_ticker_len, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 // Self explainatory!! Totally Revised 0.9.4
 void setup_gui(AppContext *app) {
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sGUI%s] %sApply custom theme.%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
@@ -1315,12 +1243,6 @@ void setup_gui(AppContext *app) {
 
     gtk_widget_show_all(app->gui.window);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
