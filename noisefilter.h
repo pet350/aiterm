@@ -21,8 +21,6 @@ void remove_substring(char *str, const char *sub, gboolean dash);
 void noise_filter_list(AppContext *app);
 void noise_filter_add(AppContext *app, const char *filter_data);
 
-
 gboolean ignore_tee_line(AppContext *app, const char *line);
-
 
 #endif

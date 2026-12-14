@@ -78,12 +78,12 @@ static gboolean terminal_capture_pending_tee_vte(AppContext *app, VteTerminal *v
         return FALSE;
     }
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     /* Tag every capture with its source tab so output from different tabs can
      * be told apart in the accumulator, in the DB, and by the AI. */
@@ -102,12 +102,6 @@ static gboolean terminal_capture_pending_tee_vte(AppContext *app, VteTerminal *v
         red, strlen(cleaned), gr, 
 	red, accumulator_len, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     g_free(cleaned);
     return TRUE;
@@ -251,12 +245,12 @@ void on_vte_child_exited(VteTerminal *vte, gint status, gpointer user_data) {
     AppContext *app = (AppContext *)user_data;
     if (!app) return;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ] [%sVTE%s]: %sProcess exited (status %s%d%s). Marking terminal available.%s\n", 
 	lt_pl, nml, cy, nml, gr,
@@ -266,12 +260,6 @@ void on_vte_child_exited(VteTerminal *vte, gint status, gpointer user_data) {
     app->aiterm_runtime.is_command_running = FALSE;
     execute_next_queued_command(app);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -409,12 +397,12 @@ static gboolean throttled_delta_check(gpointer user_data) {
     long cur_row, cur_col;
     vte_terminal_get_cursor_position(vte, &cur_col, &cur_row);
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (cur_row != st->last_row || cur_col != st->last_col) {
         st->last_row = cur_row;
@@ -435,12 +423,6 @@ static gboolean throttled_delta_check(gpointer user_data) {
         }
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     g_object_unref(w);
     return G_SOURCE_CONTINUE;

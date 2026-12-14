@@ -28,12 +28,12 @@ void display_status(AppContext *app) {
     // Lock the database mutex to ensure thread-safety during the status check
     mysql_thread_init();
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     pthread_mutex_lock(&app->access.db_mutex);
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sSTATUS%s] %sLocked DB Mutex.%s\n",
@@ -89,7 +89,9 @@ void display_status(AppContext *app) {
     g_string_append_printf(status_report, "Noise Filter Enabled:\t%s\n", noise_filter_val);
 
     const char *snmp_enable_gemini_feed_val = app->SnmpContext.enable_gemini_feed ? "ON" : "OFF";
-    g_string_append_printf(status_report, "SNMP Gemini Feed Enabled:\t%s\n", snmp_enable_gemini_feed_val);
+    g_string_append_printf(status_report, "SNMP AI Forwarding Enabled:\t%s\n", snmp_enable_gemini_feed_val);
+    g_string_append_printf(status_report, "SNMP AI Automatic:\t%s\nSNMP AI Interval:\t%ds\n",
+        app->SnmpContext.forward.automatic ? "ON" : "OFF", app->SnmpContext.forward.interval_sec);
 
     g_string_append_printf(status_report, "Host Analysis Enabled:\t%s\n", g_atomic_int_get(&app->sys.host_analysis_enabled) ? "ON" : "OFF");
     const char *snmp_ticker_enabled_val = app->sys.snmp_ticker_enabled ? "ON" : "OFF";
@@ -98,8 +100,8 @@ void display_status(AppContext *app) {
     const char *SnmpContext_loop_running_val = app->SnmpContext.loop_running ? "Yes" : "No";
     g_string_append_printf(status_report, "SNMP Loop Running:\t%s\n", SnmpContext_loop_running_val);
     
-    char *snmp_poll_interval_val =  g_malloc(8);
-    snprintf(snmp_poll_interval_val, 8, "%d", app->SnmpContext.poll_interval_sec);
+    char snmp_poll_interval_val[16];
+    snprintf(snmp_poll_interval_val, sizeof(snmp_poll_interval_val), "%d", app->SnmpContext.poll_interval_sec);
     g_string_append_printf(status_report, "SNMP Poll Interval:\t%s\n", snmp_poll_interval_val);
 
     const char *debug_mode_val = app->sys.debug_mode ? "ON" : "OFF";
@@ -114,16 +116,16 @@ void display_status(AppContext *app) {
     const char *load_from_session_val = app->sys.load_from_session ? "ON" : "OFF";
     g_string_append_printf(status_report, "Session based config Enabled:\t%s\n", load_from_session_val);
 
-    char *rpm_val = g_malloc(8);
-    snprintf(rpm_val, 8, "%d", app->limiter.requests_per_minute);
+    char rpm_val[16];
+    snprintf(rpm_val, sizeof(rpm_val), "%d", app->limiter.requests_per_minute);
     g_string_append_printf(status_report, "Requests Per Minute:\t%s\n", rpm_val);
 
-    char *max_retries_val = g_malloc(8);
-    snprintf(max_retries_val, 8, "%d", app->retry_config.max_retries);
+    char max_retries_val[16];
+    snprintf(max_retries_val, sizeof(max_retries_val), "%d", app->retry_config.max_retries);
     g_string_append_printf(status_report, "AutoRetry Times:\t%s\n", max_retries_val);
 
-    char *delay_sec_val = g_malloc(8);
-    snprintf(delay_sec_val, 8, "%d", app->retry_config.delay_sec);
+    char delay_sec_val[16];
+    snprintf(delay_sec_val, sizeof(delay_sec_val), "%d", app->retry_config.delay_sec);
     g_string_append_printf(status_report, "AutoRetry Delay:\t%s\n", delay_sec_val);
 
     const char *write_to_global_val = app->session.write_to_global ? "GLOBAL session" : "STRICT session";
@@ -189,10 +191,14 @@ void display_status(AppContext *app) {
     append_ai_text(app, "\n", "body_tag");
 
     // SNMP Feed Row
-    append_ai_text(app, "SNMP Feed Enabled:\t", "body_tag");
+    append_ai_text(app, "SNMP AI Forwarding:\t", "body_tag");
     append_ai_text(app, snmp_enable_gemini_feed_val, app->SnmpContext.enable_gemini_feed ? "ai_tag" : "cmd_tag");
     append_ai_text(app, "\n", "body_tag");
 
+    char forward_mode[96];
+    snprintf(forward_mode, sizeof(forward_mode), "SNMP AI Mode: %s; minimum interval %ds\n",
+        app->SnmpContext.forward.automatic ? "automatic + manual" : "manual only", app->SnmpContext.forward.interval_sec);
+    append_ai_text(app, forward_mode, "body_tag");
     append_ai_text(app, "Host Analysis Enabled:\t", "body_tag");
     gboolean hosts_enabled = g_atomic_int_get(&app->sys.host_analysis_enabled);
     append_ai_text(app, hosts_enabled ? "ON" : "OFF", hosts_enabled ? "ai_tag" : "cmd_tag");
@@ -284,12 +290,6 @@ void display_status(AppContext *app) {
     tee_flush_timed(app);
 
     // Cleanup
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     g_string_free(status_report, TRUE);
     mysql_thread_end();

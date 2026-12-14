@@ -1,5 +1,12 @@
 // part of aiterm project
-// session_manager.c
+// session_manager_gui.c
+// GUI functions fr session management
+// Various utilities used for session management
+// By: Peter Talbott
+// Assisted by: Gemini
+// May 2026, June 2026
+
+
 
 #include <gtk/gtk.h>
 #include <stdio.h>
@@ -19,23 +26,17 @@
 enum { COLUMN_CURRENT, COLUMN_UUID, COLUMN_DESC, COLUMN_COUNT, NUM_COLS };
 
 void refresh_session_list(AppContext *app, GtkListStore *store) {
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (store == NULL || !GTK_IS_LIST_STORE(store)) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sREFRESH_SESSION_LIST%s]: %sERROR%s: Invalid list store provided to refresh_session_list!%s\n",
 		lt_pl, nml, cy, nml, red, yl, nml);
 
-        g_free(lt_pl);
-        g_free(cy);
-        g_free(yl);
-        g_free(gr);
-        g_free(red);
-        g_free(nml);
         return;
     }
 
@@ -80,12 +81,6 @@ void refresh_session_list(AppContext *app, GtkListStore *store) {
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sREFRESH_SESSION_LIST%s]: %sUnlocked DB mutex%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 
 }
@@ -93,12 +88,12 @@ void refresh_session_list(AppContext *app, GtkListStore *store) {
 gboolean refresh_list_callback(gpointer data) {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (app && app->session.session_list_store) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sRefresh list callback%s]:%s storing list%s\n", 
@@ -111,12 +106,6 @@ gboolean refresh_list_callback(gpointer data) {
 	    lt_pl, nml, cy, nml, gr, nml);
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return FALSE;
 }
@@ -124,12 +113,12 @@ gboolean refresh_list_callback(gpointer data) {
 gboolean timed_refresh_list_callback(gpointer data) {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     gboolean RV = TRUE;
     if (app && app->session.session_list_store) {
@@ -144,12 +133,6 @@ gboolean timed_refresh_list_callback(gpointer data) {
         RV = FALSE;
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return RV;
 }
@@ -157,35 +140,29 @@ gboolean timed_refresh_list_callback(gpointer data) {
 void on_menu_session_manager(GtkMenuItem *item, gpointer data) {
     AppContext *app = (AppContext *)data;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sSession Manager%s]%s menu item clicked!%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
     open_session_manager_window(app);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 /* FIX #1: Extract the tree model from user_data and trigger an immediate refresh */
 void on_add_clicked(GtkButton *btn, gpointer user_data) {
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (user_data == NULL) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%son_add_clicked%s]:%s user_data is %sNULL!%s\n",
@@ -209,12 +186,6 @@ void on_add_clicked(GtkButton *btn, gpointer user_data) {
         refresh_session_list(global_app, GTK_LIST_STORE(model));
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -224,18 +195,18 @@ void on_load_clicked(GtkButton *btn, gpointer user_data) {
     GtkTreeModel *model;
     GtkTreeIter iter;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (gtk_tree_selection_get_selected(sel, &model, &iter)) {
         char *uuid;
         gtk_tree_model_get(model, &iter, COLUMN_UUID, &uuid, -1);
-	char *uuid_val = g_malloc(40);
-	snprintf(uuid_val, 40, "%s", uuid ? uuid : "NULL");
+	char uuid_val[40];
+	snprintf(uuid_val, sizeof(uuid_val), "%s", uuid ? uuid : "NULL");
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sSESSION_MANAGER%s]: %sExtracted UUID is: [%s%s%s]%s\n", 
 		lt_pl, nml, cy, nml, gr,
 		red, uuid_val, gr, nml);
@@ -245,18 +216,11 @@ void on_load_clicked(GtkButton *btn, gpointer user_data) {
 		lt_pl, nml, cy, nml, gr,
 		red, uuid_val, gr, nml);
 
-        g_free(uuid_val);
         g_free(uuid);
         // Instant visual update when selection changes
         refresh_session_list(global_app, GTK_LIST_STORE(model));
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -266,22 +230,22 @@ void on_default_clicked(GtkButton *btn, gpointer user_data) {
     GtkTreeModel *model;
     GtkTreeIter iter;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (gtk_tree_selection_get_selected(sel, &model, &iter)) {
         char *uuid;
         gtk_tree_model_get(model, &iter, COLUMN_UUID, &uuid, -1);
-	char *uuid_val = g_malloc(40);
-	snprintf(uuid_val, 40, "%s", uuid ? uuid : "NULL");
+	char uuid_val[40];
+	snprintf(uuid_val, sizeof(uuid_val), "%s", uuid ? uuid : "NULL");
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sSESSION_MANAGER%s]: %sExtracted UUID is: [%s%s%s]%s\n", 
 		lt_pl, nml, cy, nml, gr,
 		red, uuid_val, gr, nml);
-        g_free(uuid_val);
+
         cmd_session_default(global_app, uuid);
         g_free(uuid);
 
@@ -289,12 +253,6 @@ void on_default_clicked(GtkButton *btn, gpointer user_data) {
         refresh_session_list(global_app, GTK_LIST_STORE(model));
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -304,33 +262,27 @@ void on_delete_clicked(GtkButton *btn, gpointer user_data) {
     GtkTreeModel *model;
     GtkTreeIter iter;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (gtk_tree_selection_get_selected(sel, &model, &iter)) {
         char *uuid;
         gtk_tree_model_get(model, &iter, COLUMN_UUID, &uuid, -1);
-	char *uuid_val = g_malloc(40);
-	snprintf(uuid_val, 40, "%s", uuid ? uuid : "NULL");
+	char uuid_val[40];
+	snprintf(uuid_val, sizeof(uuid_val), "%s", uuid ? uuid : "NULL");
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sSESSION_MANAGER%s]: %sExtracted UUID is: [%s%s%s]%s\n", 
 		lt_pl, nml, cy, nml, gr, 
 		red, uuid_val, gr, nml);
-        g_free(uuid_val);
+
         cmd_session_delete(global_app, uuid);
         g_free(uuid);
         refresh_session_list(global_app, GTK_LIST_STORE(model));
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -338,12 +290,12 @@ void on_refresh_clicked(GtkButton *btn, gpointer user_data) {
     GtkTreeView *tree = GTK_TREE_VIEW(user_data);
     GtkTreeModel *model = gtk_tree_view_get_model(tree);
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (model && GTK_IS_LIST_STORE(model)) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sSESSION_MANAGER%s]: %sUser forced a manual list store refresh%s\n",
@@ -352,12 +304,6 @@ void on_refresh_clicked(GtkButton *btn, gpointer user_data) {
         refresh_session_list(global_app, GTK_LIST_STORE(model));
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 

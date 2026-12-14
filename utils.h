@@ -14,7 +14,7 @@
 #include <pthread.h>
 #include <vte/vte.h>
 #include <json-c/json.h>
-#include <sys/prctl.h>
+#include "thread_names.h"
 #include "gui.h"
 #include "xml_tagging.h"
 
@@ -65,8 +65,6 @@ extern const char* GENERAL_DIRECTIVES;
 
 #define DBG_PRINT(fmt, ...) \
      do { if (global_app && global_app->sys.debug_mode) fprintf(stderr, fmt, ##__VA_ARGS__); } while (0)
-
-#define SET_THREAD_NAME(name) prctl(PR_SET_NAME, name, 0, 0, 0)
 
 typedef struct {
     char *user_text;

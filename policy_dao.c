@@ -146,6 +146,7 @@ static gboolean get_policy_idle_cb(gpointer data) {
 }
 
 static void* get_policy_worker(void *data) {
+    SET_THREAD_NAME(AITERM_THREAD_POLICY_GET);
     GetPolicyArgs *args = (GetPolicyArgs*)data;
     mysql_thread_init();
     args->result = get_policy_for_command(args->app, args->cmd);
@@ -184,6 +185,7 @@ static gboolean set_policy_idle_cb(gpointer data) {
 }
 
 static void* set_policy_worker(void *data) {
+    SET_THREAD_NAME(AITERM_THREAD_POLICY_SET);
     SetPolicyArgs *args = (SetPolicyArgs*)data;
     mysql_thread_init();
     args->result = set_command_policy(args->app, args->p);
@@ -223,6 +225,7 @@ static gboolean delete_policy_idle_cb(gpointer data) {
 }
 
 static void* delete_policy_worker(void *data) {
+    SET_THREAD_NAME(AITERM_THREAD_POLICY_DELETE);
     DeletePolicyArgs *args = (DeletePolicyArgs*)data;
     mysql_thread_init();
     args->result = delete_command_policy(args->app, args->cmd);
@@ -260,6 +263,7 @@ static gboolean get_all_policies_idle_cb(gpointer data) {
 }
 
 static void* get_all_policies_worker(void *data) {
+    SET_THREAD_NAME(AITERM_THREAD_POLICY_LIST);
     GetAllPoliciesArgs *args = (GetAllPoliciesArgs*)data;
     mysql_thread_init();
     args->result = get_all_policies(args->app);

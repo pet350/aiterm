@@ -34,20 +34,26 @@
 #include "ai_retry.h"
 #include "auto_chunk.h"
 #include "snmp_manager.h"
+#include "snmp_hold_logic.h"
+#include "snmp_forward.h"
 #include "host_analysis.h"
 #include "host_report.h"
 #include "host_trends_gui.h"
+#include "host_health.h"
 #include "menu.h"
 
 AppContext *global_app = NULL;
 
 int main(int argc, char *argv[]) {
+    SET_THREAD_NAME(AITERM_THREAD_MAIN);
     // Initialize structure AppContext
     AppContext *app = g_malloc0(sizeof(AppContext));
     global_app = app;
 
     // 1.1: Set initial variables to their needed defaults
     initialize_booleans(app);
+    app->SnmpContext.timeout_threshold = SNMP_HOLD_DEFAULT_THRESHOLD;
+    app->SnmpContext.timeout_hold_sec = SNMP_HOLD_DEFAULT_SECONDS;
     auto_chunk_init(app);
 
     // 1.2: Check Environment Variables
@@ -248,6 +254,7 @@ int main(int argc, char *argv[]) {
     init_snmp("aiterm");
     snmp_load_targets_from_db(app);
     snmp_start_poller(app);
+    snmp_forward_start(app);
 
     // 17.0.1: Start additive local host analysis. This does not alter SNMP polling.
     if (host_analysis_init(app) == 0) {
@@ -271,8 +278,10 @@ int main(int argc, char *argv[]) {
         app->ansi.lt_purple, app->ansi.normal, app->ansi.yellow, app->ansi.normal,
         app->ansi.lt_purple, app->ansi.normal);
 
+    snmp_forward_shutdown(app);
     file_upload_close_chooser(app);
     file_upload_shutdown(app);
+    host_health_manager_shutdown(app);
     host_trends_manager_shutdown(app);
     host_report_shutdown(app);
     auto_chunk_shutdown(app);

@@ -177,12 +177,12 @@ static gboolean apply_provider(ProviderManagerDialog *dlg, gboolean save) {
     }
 
     ai_provider_config_unlock(app);
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (provider_changed) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sPROVIDER%s] %sConfiguration changed to [%s%s%s]; asynchronous directive refresh [%s%s%s]%s.\n",
@@ -191,12 +191,6 @@ static gboolean apply_provider(ProviderManagerDialog *dlg, gboolean save) {
                 red,  directive_queued ? "queued" : "failed to queue", gr, nml);
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return TRUE;
 }

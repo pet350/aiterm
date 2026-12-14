@@ -27,8 +27,6 @@ void tee_flush_timed(AppContext *app);
 
 /* Persist pending TEE data without triggering an AI request. */
 void tee_flush_pending_to_history(AppContext *app);
-void pipe_snmp_to_gemini(AppContext *app, const char *raw_snmp_data);
-void snmp_flush_to_gemini(AppContext *app);
 
 #endif
 

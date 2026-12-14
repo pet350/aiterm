@@ -30,6 +30,7 @@
 #include "session_manager_gui.h"
 #include "host_analysis_gui.h"
 #include "host_trends_gui.h"
+#include "host_health.h"
 #include "host_analysis.h"
 #include "provider_manager_gui.h"
 #include "print.h"
@@ -498,9 +499,9 @@ void sync_toggle_ui_elements(AppContext *app) {
     }
 
     if (app->ui.toggle_snmp_payload) {
-        g_signal_handlers_block_by_func(app->ui.toggle_snmp_payload, G_CALLBACK(on_menu_toggle_item_toggled), app);
+        g_signal_handlers_block_by_func(app->ui.toggle_snmp_payload, G_CALLBACK(on_menu_toggle_item_toggled), NULL);
         gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(app->ui.toggle_snmp_payload), app->SnmpContext.enable_gemini_feed);
-        g_signal_handlers_unblock_by_func(app->ui.toggle_snmp_payload, G_CALLBACK(on_menu_toggle_item_toggled), app);
+        g_signal_handlers_unblock_by_func(app->ui.toggle_snmp_payload, G_CALLBACK(on_menu_toggle_item_toggled), NULL);
     }
 
     if (app->ui.toggle_host_analysis) {
@@ -510,9 +511,9 @@ void sync_toggle_ui_elements(AppContext *app) {
     }
 
     if (app->ui.toggle_snmp_ticker) {
-        g_signal_handlers_block_by_func(app->ui.toggle_snmp_ticker, G_CALLBACK(on_menu_toggle_item_toggled), app);
+        g_signal_handlers_block_by_func(app->ui.toggle_snmp_ticker, G_CALLBACK(on_menu_toggle_item_toggled), NULL);
         gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(app->ui.toggle_snmp_ticker), app->sys.snmp_ticker_enabled);
-        g_signal_handlers_unblock_by_func(app->ui.toggle_snmp_ticker, G_CALLBACK(on_menu_toggle_item_toggled), app);
+        g_signal_handlers_unblock_by_func(app->ui.toggle_snmp_ticker, G_CALLBACK(on_menu_toggle_item_toggled), NULL);
     }
 
     if (app->ui.toggle_xml_payload_tagging) {
@@ -733,6 +734,7 @@ GtkWidget* create_menu_bar(AppContext *app) {
     GtkWidget *menu_item_noise   = gtk_menu_item_new_with_label("Noise Filter Manager");
     GtkWidget *menu_item_policy  = gtk_menu_item_new_with_label("Policy Manager");
     GtkWidget *menu_item_hosts   = gtk_menu_item_new_with_label("Host Analysis Manager");
+    GtkWidget *menu_item_health = gtk_menu_item_new_with_label("Infrastructure Health Dashboard");
     GtkWidget *menu_item_trends  = gtk_menu_item_new_with_label("Host Trends Manager");
     GtkWidget *menu_item_snmp    = gtk_menu_item_new_with_label("SNMP Manager"); // Removed GtkWidget *
     GtkWidget *menu_item_provider = gtk_menu_item_new_with_label("AI Provider Manager");
@@ -863,7 +865,7 @@ GtkWidget* create_menu_bar(AppContext *app) {
     gtk_menu_shell_append(GTK_MENU_SHELL(toggle_menu), item);
     gtk_widget_show(item);
 
-    item = gtk_check_menu_item_new_with_label("Toggle send SNMP Payload to AI");
+    item = gtk_check_menu_item_new_with_label("SNMP AI Forwarding Enabled");
     setup_menu_toggle(item, app, TOGGLE_SNMP_PAYLOAD, app->SnmpContext.enable_gemini_feed);
     gtk_menu_shell_append(GTK_MENU_SHELL(toggle_menu), item);
     gtk_widget_show(item);
@@ -919,6 +921,7 @@ GtkWidget* create_menu_bar(AppContext *app) {
     g_signal_connect(G_OBJECT(menu_item_noise), "activate", G_CALLBACK(on_menu_noise_filter_manager_activate), app);
     g_signal_connect(G_OBJECT(menu_item_policy), "activate", G_CALLBACK(on_menu_policy_manager_activate), app);
     g_signal_connect_swapped(menu_item_hosts, "activate", G_CALLBACK(host_analysis_manager_show), app);
+    g_signal_connect_swapped(menu_item_health, "activate", G_CALLBACK(host_health_manager_show), app);
     g_signal_connect_swapped(menu_item_trends, "activate", G_CALLBACK(host_trends_manager_show), app);
     g_signal_connect(G_OBJECT(menu_item_snmp), "activate", G_CALLBACK(on_menu_snmp_manager_activate), app); // FIXED
     g_signal_connect(G_OBJECT(menu_item_provider), "activate", G_CALLBACK(on_menu_provider_manager_activate), app);
@@ -956,6 +959,7 @@ GtkWidget* create_menu_bar(AppContext *app) {
     gtk_menu_shell_append(GTK_MENU_SHELL(managers_menu), menu_item_snmp);
     gtk_menu_shell_append(GTK_MENU_SHELL(managers_menu), menu_item_hosts);
     gtk_menu_shell_append(GTK_MENU_SHELL(managers_menu), menu_item_trends);
+    gtk_menu_shell_append(GTK_MENU_SHELL(managers_menu), menu_item_health);
     gtk_menu_shell_append(GTK_MENU_SHELL(managers_menu), menu_item_provider);
 
     gtk_menu_shell_append(GTK_MENU_SHELL(tools_menu), tee_flush);

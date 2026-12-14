@@ -38,10 +38,10 @@ CFLAGS += $(shell pkg-config --cflags $(PKGS)) -Wall -Wno-deprecated-declaration
 CFLAGS += -DAITERM_SQL_DIR_DEFAULT='"$(SQLDIR)"'
 LIBS   += $(shell pkg-config --libs $(PKGS)) -lpthread -lcurl -lcrypto -luuid -lnetsnmp -lm
 
-OBJ = file_upload_dialog.o file_upload.o chunk_budget.o ai_provider.o auto_chunk.o provider_manager_gui.o ai_retry.o autoexec.o commands.o config.o crypto.o export.o environment.o gemini.o gemini_cache.o gui.o help.o \
-      history_manager_gui.o host_policy.o host_policy_logic.o host_correlation_logic.o host_db.o host_trends.o host_chart.o host_trends_gui.o host_analyzer.o host_report.o host_analysis.o host_analysis_gui.o host_ssh.o host_linux_remote.o idle.o main.o menu.o noise_filter_manager_gui.o noisefilter.o openai.o \
+OBJ = snmp_forward.o snmp_forward_logic.o file_upload_dialog.o file_upload.o chunk_budget.o ai_provider.o auto_chunk.o provider_manager_gui.o ai_retry.o autoexec.o commands.o config.o crypto.o export.o environment.o gemini.o gemini_cache.o gui.o help.o \
+      history_manager_gui.o host_policy.o host_policy_logic.o host_correlation_logic.o host_db.o host_trends.o host_chart.o host_trends_gui.o host_analyzer.o host_report_store.o host_health_logic.o host_health.o host_health_gui.o host_report.o host_analysis.o host_analysis_gui.o host_ssh.o host_linux_remote.o idle.o main.o menu.o noise_filter_manager_gui.o noisefilter.o openai.o \
       policy_dao.o policy_manager_gui.o print.o provider_keys.o ratelimit.o resources.o session_manager_gui.o \
-      session_manager.o snmp_manager.o snmp_manager_gui.o status.o tee_handler.o terminal.o toggles.o \
+      session_manager.o snmp_hold_logic.o snmp_manager.o snmp_manager_gui.o status.o tee_handler.o terminal.o toggles.o \
       update.o utils.o xml_tagging.o 
 
 TARGET = aiterm
@@ -69,11 +69,11 @@ resources.c: resources.xml aiterm-icon.png
 
 # 4. Link the binary
 $(TARGET): $(OBJ)
-	$(CC) -o $(TARGET) $(OBJ) $(LIBS)
+	$(CC) $(LDFLAGS) $(EXTRA_LDFLAGS) -o $(TARGET) $(OBJ) $(LIBS)
 
 # 5. Pattern rule for .c files
 %.o: %.c build_id.h
-	$(CC) $(CFLAGS) -MMD -MP -c -o $@ $<
+	$(CC) $(CFLAGS) $(EXTRA_CFLAGS) -MMD -MP -c -o $@ $<
 
 -include $(OBJ:.o=.d)
 
@@ -119,7 +119,7 @@ test-host-service:
 
 # Real analyzer batch/transition test with mocked DB and policy callbacks.
 test-host-service-events: build_id.h
-	$(CC) $(CFLAGS) -o tests/test_host_service_events tests/test_host_service_events.c host_policy_logic.c host_correlation_logic.c $(shell pkg-config --libs glib-2.0) -lpthread -lm
+	$(CC) $(CFLAGS) -o tests/test_host_service_events tests/test_host_service_events.c host_report_store.c host_policy_logic.c host_correlation_logic.c $(shell pkg-config --libs glib-2.0) -lpthread -lm
 	./tests/test_host_service_events
 
 # Real GLib persistence and evidence integration; temporary isolated config.
@@ -132,9 +132,20 @@ test-host-correlation:
 	$(CC) -std=c11 -Wall -Wextra -Werror -o tests/test_host_correlation tests/test_host_correlation.c host_correlation_logic.c
 	./tests/test_host_correlation
 
+# Linux kernel-visible thread names (GLib and POSIX, no GTK or database).
+.PHONY: test-thread-names
+test-thread-names:
+	$(CC) -std=c11 -Wall -Wextra -Werror $(shell pkg-config --cflags glib-2.0) -o tests/test_thread_names tests/test_thread_names.c $(shell pkg-config --libs glib-2.0) -pthread
+	./tests/test_thread_names
+
 # 6. Clean rule
+.PHONY: test-snmp-hold
+test-snmp-hold:
+	$(CC) -std=c11 -Wall -Wextra -Werror -o tests/test_snmp_hold tests/test_snmp_hold.c snmp_hold_logic.c
+	./tests/test_snmp_hold
+
 clean:
-	rm -fv tests/test_host_correlation tests/test_host_service_events tests/test_host_service tests/test_host_policy tests/test_host_policy_store *.o *.d $(TARGET) resources.c build_id.h tests/test_host_counter tests/test_host_report tests/test_host_chart tests/test_auto_chunk tests/test_file_upload tests/test_file_upload_dialog
+	rm -fv tests/test_host_health_gui tests/test_host_health_snapshot tests/test_host_health tests/test_host_report_store tests/test_snmp_hold tests/test_snmp_forward tests/test_snmp_forward_runtime tests/test_thread_names tests/test_host_correlation tests/test_host_service_events tests/test_host_service tests/test_host_policy tests/test_host_policy_store *.o *.d $(TARGET) resources.c build_id.h tests/test_host_counter tests/test_host_report tests/test_host_chart tests/test_auto_chunk tests/test_file_upload tests/test_file_upload_dialog
 
 # 7. Install the binary to $(DESTDIR)$(BINDIR)
 install-bin: $(TARGET)
@@ -180,3 +191,49 @@ uninstall:
 	-rmdir $(DESTDIR)$(SQLDIR) 2>/dev/null
 	-rmdir $(DESTDIR)$(DATADIR)/aiterm 2>/dev/null
 
+
+# Diagnostic builds intentionally clean first to avoid mixing object flags.
+# Run make clean && make before installing a normal release again.
+.PHONY: analyzer asan
+analyzer:
+	$(MAKE) clean
+	$(MAKE) all EXTRA_CFLAGS="-g -fanalyzer"
+
+asan:
+	$(MAKE) clean
+	$(MAKE) all EXTRA_CFLAGS="-g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer" EXTRA_LDFLAGS="-fsanitize=address,undefined"
+
+# Pure C SNMP forwarding admission and timing tests (no GTK or provider).
+.PHONY: test-snmp-forward
+test-snmp-forward:
+	$(CC) -std=c11 -Wall -Wextra -Werror -o tests/test_snmp_forward tests/test_snmp_forward.c snmp_forward_logic.c
+	./tests/test_snmp_forward
+
+# Actual scheduler with mocked provider/UI/history; no live display or DB.
+.PHONY: test-snmp-forward-runtime
+test-snmp-forward-runtime: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_snmp_forward_runtime tests/test_snmp_forward_runtime.c snmp_forward_logic.c $(shell pkg-config --libs gtk+-3.0 glib-2.0) -lpthread
+	./tests/test_snmp_forward_runtime
+
+.PHONY: test-host-report-store
+test-host-report-store: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_host_report_store tests/test_host_report_store.c host_report_store.c $(shell pkg-config --libs glib-2.0) -lpthread -lm
+	./tests/test_host_report_store
+
+# Pure dashboard health classification tests.
+.PHONY: test-host-health
+test-host-health:
+	$(CC) -std=c11 -Wall -Wextra -Werror -o tests/test_host_health tests/test_host_health.c host_health_logic.c host_policy_logic.c -lm
+	./tests/test_host_health
+
+# Real snapshot aggregation with mocked policy callbacks; no GTK display or DB.
+.PHONY: test-host-health-snapshot
+test-host-health-snapshot: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_host_health_snapshot tests/test_host_health_snapshot.c host_health.c host_health_logic.c host_policy_logic.c $(shell pkg-config --libs glib-2.0) -lpthread -lm
+	./tests/test_host_health_snapshot
+
+# GTK dashboard smoke test, requires a display (or xvfb-run).
+.PHONY: test-host-health-gui
+test-host-health-gui: build_id.h
+	$(CC) $(CFLAGS) -o tests/test_host_health_gui tests/test_host_health_gui.c host_health_gui.c host_health.c host_health_logic.c host_policy_logic.c $(shell pkg-config --libs gtk+-3.0 glib-2.0) -lpthread -lm
+	./tests/test_host_health_gui
