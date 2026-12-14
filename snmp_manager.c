@@ -19,8 +19,176 @@
 #include "gui.h"
 #include "utils.h"
 #include "snmp_manager.h"
+#include "snmp_hold_logic.h"
 #include "host_analysis.h"
-#include "tee_handler.h"
+#include "snmp_forward.h"
+
+/* All table access below is protected by SnmpContext.lock. No network I/O
+ * or GTK calls while holding it. Addresses are compared case-insensitively;
+ * communities are case-sensitive, since they are separate polling identities. */
+static int64_t hold_now(void) { return g_get_monotonic_time() / G_USEC_PER_SEC; }
+
+static SnmpTimeoutHold *hold_find_locked(AppContext *app, const char *address,
+                                        const char *community, gboolean create)
+{
+    SnmpData *ctx = &app->SnmpContext;
+    for (guint i = 0; i < ctx->hold_count; ++i) {
+        SnmpTimeoutHold *h = &ctx->holds[i];
+        if (!g_ascii_strcasecmp(h->address, address) && !strcmp(h->community, community))
+            return h;
+    }
+    if (!create || ctx->hold_count >= MAX_SNMP_HOSTS) return NULL;
+    SnmpTimeoutHold *h = &ctx->holds[ctx->hold_count++];
+    memset(h, 0, sizeof(*h));
+    g_strlcpy(h->address, address, sizeof(h->address));
+    g_strlcpy(h->community, community, sizeof(h->community));
+    return h;
+}
+
+static void hold_prune_locked(AppContext *app)
+{
+    SnmpData *ctx = &app->SnmpContext;
+    guint kept = 0;
+    for (guint i = 0; i < ctx->hold_count; ++i) {
+        SnmpTimeoutHold *h = &ctx->holds[i];
+        for (guint j = 0; j < ctx->total_targets; ++j) {
+            SnmpHost *m = &app->SnmpMetric[j];
+            if (m->is_active && !g_ascii_strcasecmp(m->ip_address, h->address) &&
+                !strcmp(m->community, h->community)) {
+                if (i != kept) ctx->holds[kept] = *h;
+                ++kept;
+                break;
+            }
+        }
+    }
+    memset(&ctx->holds[kept], 0, (ctx->hold_count - kept) * sizeof(ctx->holds[0]));
+    ctx->hold_count = kept;
+}
+
+void snmp_hold_get_config(AppContext *app, unsigned *threshold, unsigned *seconds)
+{
+    if (app->SnmpContext.initialized) pthread_mutex_lock(&app->SnmpContext.lock);
+    *threshold = app->SnmpContext.timeout_threshold;
+    *seconds = app->SnmpContext.timeout_hold_sec;
+    if (app->SnmpContext.initialized) pthread_mutex_unlock(&app->SnmpContext.lock);
+}
+
+gboolean snmp_hold_configure(AppContext *app, unsigned threshold, unsigned seconds)
+{
+    if (threshold > SNMP_HOLD_MAX_THRESHOLD || seconds < SNMP_HOLD_MIN_SECONDS ||
+        seconds > SNMP_HOLD_MAX_SECONDS) return FALSE;
+    SnmpData *ctx = &app->SnmpContext;
+    if (ctx->initialized) pthread_mutex_lock(&ctx->lock);
+    if (ctx->timeout_threshold != threshold || ctx->timeout_hold_sec != seconds) {
+        ctx->timeout_threshold = threshold;
+        ctx->timeout_hold_sec = seconds;
+        memset(ctx->holds, 0, sizeof(ctx->holds));
+        ctx->hold_count = 0;
+        ++ctx->hold_generation;
+    }
+    if (ctx->initialized) pthread_mutex_unlock(&ctx->lock);
+    return TRUE;
+}
+
+unsigned snmp_hold_resume(AppContext *app, const char *address)
+{
+    SnmpData *ctx = &app->SnmpContext;
+    if (!ctx->initialized) return 0;
+    unsigned cleared = 0;
+    pthread_mutex_lock(&ctx->lock);
+    for (guint i = 0; i < ctx->hold_count; ++i) {
+        SnmpTimeoutHold *h = &ctx->holds[i];
+        if (address && g_ascii_strcasecmp(h->address, address)) continue;
+        if (h->streak || h->retry_at) ++cleared;
+        h->streak = 0;
+        h->retry_at = 0;
+        ++h->generation;
+    }
+    pthread_mutex_unlock(&ctx->lock);
+    return cleared;
+}
+
+static void hold_describe_locked(AppContext *app, const char *address,
+                                 const char *community, gboolean active,
+                                 char *out, size_t size)
+{
+    SnmpTimeoutHold *h = hold_find_locked(app, address, community, FALSE);
+    int64_t now = hold_now();
+    if (!active) g_strlcpy(out, "Admin disabled", size);
+    else if (!app->SnmpContext.timeout_threshold) g_strlcpy(out, "Eligible (hold off)", size);
+    else if (h && snmp_hold_blocked(h->retry_at, now))
+        g_snprintf(out, size, "Held (%llds)", (long long)(h->retry_at - now));
+    else if (h && h->retry_at) g_strlcpy(out, "Probe due", size);
+    else if (h && h->streak)
+        g_snprintf(out, size, "Timeouts %u/%u", h->streak, app->SnmpContext.timeout_threshold);
+    else g_strlcpy(out, "Eligible", size);
+}
+
+void snmp_hold_target_status(AppContext *app, const char *address,
+                            const char *community, gboolean active,
+                            char *out, size_t size)
+{
+    if (!app->SnmpContext.initialized) {
+        g_strlcpy(out, active ? "Not initialized" : "Admin disabled", size);
+        return;
+    }
+    pthread_mutex_lock(&app->SnmpContext.lock);
+    hold_describe_locked(app, address, community, active, out, size);
+    pthread_mutex_unlock(&app->SnmpContext.lock);
+}
+
+char *snmp_hold_status(AppContext *app)
+{
+    unsigned threshold, seconds;
+    snmp_hold_get_config(app, &threshold, &seconds);
+    GString *s = g_string_new(NULL);
+    g_string_append_printf(s, "SNMP timeout protection: %s | threshold=%u | hold=%us\n",
+                           threshold ? "ON" : "OFF", threshold, seconds);
+    if (!app->SnmpContext.initialized) return g_string_free(s, FALSE);
+    pthread_mutex_lock(&app->SnmpContext.lock);
+    unsigned count = 0;
+    for (guint i = 0; i < app->SnmpContext.hold_count; ++i) {
+        SnmpTimeoutHold *h = &app->SnmpContext.holds[i];
+        if (!h->streak && !h->retry_at) continue;
+        char state[64];
+        hold_describe_locked(app, h->address, h->community, TRUE, state, sizeof(state));
+        g_string_append_printf(s, "%s: %s (consecutive timeouts=%u)\n", h->address, state, h->streak);
+        ++count;
+    }
+    pthread_mutex_unlock(&app->SnmpContext.lock);
+    if (!count) g_string_append(s, "No timeout holds or accumulated timeout counts.\n");
+    g_string_append(s, "Holds expire for a probe on the next normal polling cycle.\n");
+    return g_string_free(s, FALSE);
+}
+
+void snmp_hold_command(AppContext *app, const char *args)
+{
+    gchar *arg = g_strdup(args ? args : "");
+    g_strstrip(arg);
+    unsigned threshold, seconds, n;
+    snmp_hold_get_config(app, &threshold, &seconds);
+    if (!*arg || !strcmp(arg, "status")) {
+        char *status = snmp_hold_status(app);
+        append_ai_text(app, status, "body_tag");
+        g_free(status);
+    } else if (g_str_has_prefix(arg, "threshold ") &&
+               snmp_hold_parse(arg + 10, 0, SNMP_HOLD_MAX_THRESHOLD, &n)) {
+        snmp_hold_configure(app, n, seconds);
+        append_ai_text(app, "SNMP timeout threshold updated. Changed policy clears holds. Use /save config to persist.\n", "body_tag");
+    } else if (g_str_has_prefix(arg, "duration ") &&
+               snmp_hold_parse(arg + 9, SNMP_HOLD_MIN_SECONDS, SNMP_HOLD_MAX_SECONDS, &n)) {
+        snmp_hold_configure(app, threshold, n);
+        append_ai_text(app, "SNMP timeout hold duration updated. Changed policy clears holds. Use /save config to persist.\n", "body_tag");
+    } else if (g_str_has_prefix(arg, "resume ") && arg[7] && !strchr(arg + 7, ' ')) {
+        n = snmp_hold_resume(app, !strcmp(arg + 7, "*") ? NULL : arg + 7);
+        char buf[128];
+        g_snprintf(buf, sizeof(buf), "Cleared %u timeout state(s); eligible targets resume on next poll.\n", n);
+        append_ai_text(app, buf, "body_tag");
+    } else {
+        append_ai_text(app, "Usage: /snmp hold status | threshold 0-100 | duration 10-86400 | resume HOST|*\n", "body_tag");
+    }
+    g_free(arg);
+}
 
 // Initialize SNMP variables in AppContext
 void init_snmp_subsystem(AppContext *app) {
@@ -38,10 +206,11 @@ void init_snmp_subsystem(AppContext *app) {
     app->SnmpContext.metrics = NULL;
     app->SnmpContext.poller_thread = 0;
     app->SnmpContext.loop_running = FALSE;
-    app->SnmpContext.force_gemini_feed = FALSE;
     app->SnmpContext.total_targets = 0;
     app->SnmpContext.active_alerts = 0;
     app->SnmpContext.payload = NULL;
+    app->SnmpContext.hold_count = 0;
+    ++app->SnmpContext.hold_generation;
 
     // IF not enabled or initialized specify it as FALSE
     if (!app->SnmpContext.enable_gemini_feed) {
@@ -97,14 +266,18 @@ gboolean snmp_load_targets_from_db(AppContext *app) {
     
     MYSQL_ROW row;
     int count = 0;
+    gboolean targets_changed = FALSE;
     while ((row = mysql_fetch_row(res)) && count < MAX_SNMP_HOSTS) {
         int id = row[0] ? atoi(row[0]) : 0;
         SnmpHost *slot = &app->SnmpMetric[count];
         /* Never attach a cached sample to a different target after reload. */
-        if (slot->id != id || strcmp(slot->ip_address, row[2] ? row[2] : "") ||
-            strcmp(slot->community, row[3] ? row[3] : "") ||
-            strcmp(slot->oid_str, row[4] ? row[4] : ""))
-            memset(slot, 0, sizeof(*slot));
+        gboolean identity_changed = slot->id != id ||
+            strcmp(slot->ip_address, row[2] ? row[2] : "") ||
+            strcmp(slot->community, row[3] ? row[3] : "public") ||
+            strcmp(slot->oid_str, row[4] ? row[4] : "");
+        if (identity_changed || strcmp(slot->label, row[1] ? row[1] : "") ||
+            slot->is_active != (row[5] ? atoi(row[5]) : 1)) targets_changed = TRUE;
+        if (identity_changed) memset(slot, 0, sizeof(*slot));
         app->SnmpMetric[count].id = id;
         snprintf(app->SnmpMetric[count].label, sizeof(app->SnmpMetric[count].label), "%s", row[1] ? row[1] : "");
         snprintf(app->SnmpMetric[count].ip_address, sizeof(app->SnmpMetric[count].ip_address), "%s", row[2] ? row[2] : "");
@@ -116,7 +289,14 @@ gboolean snmp_load_targets_from_db(AppContext *app) {
 
     for (guint i = (guint)count; i < app->SnmpContext.total_targets; i++)
         memset(&app->SnmpMetric[i], 0, sizeof(SnmpHost));
+    if ((guint)count != app->SnmpContext.total_targets) targets_changed = TRUE;
     app->SnmpContext.total_targets = count;
+    hold_prune_locked(app);
+    /* Refreshing an unchanged inventory does not discard a valid snapshot. */
+    if (targets_changed) {
+        app->SnmpContext.forward.target_revision++;
+        g_clear_pointer(&app->SnmpContext.forward.snapshot, g_free);
+    }
 
     pthread_mutex_unlock(&app->SnmpContext.lock);
     mysql_free_result(res);
@@ -178,8 +358,10 @@ gboolean update_snmp_ticker_payload_wrapper(gpointer data) {
         const char *label = host->label[0] ? host->label : "(unnamed)";
         const char *ip = host->ip_address[0] ? host->ip_address : "(no address)";
         const char *oid = host->oid_str[0] ? host->oid_str : "(no OID)";
-        const char *value = host->last_value[0] ? host->last_value : "PENDING";
-        const char *state = host->is_active ? "ON" : "OFF";
+        char state[64];
+        hold_describe_locked(app, host->ip_address, host->community, TRUE, state, sizeof(state));
+        const char *value = host->hold_skipped ? "NOT POLLED (temporary hold)" :
+                            host->last_value[0] ? host->last_value : "PENDING";
         const char *alert = host->alert_flag ? "ALERT" : "OK";
 
         if (populated > 0) {
@@ -193,11 +375,11 @@ gboolean update_snmp_ticker_payload_wrapper(gpointer data) {
             strftime(timestamp, sizeof(timestamp), "%H:%M:%S", &tm_buf);
 
             g_string_append_printf(summary,
-                "[%u] %s | IP=%s | OID=%s | VALUE=%s | STATE=%s | %s | UPDATED=%s",
+                "[%u] %s | IP=%s | OID=%s | VALUE=%s | STATE=ON | POLL=%s | %s | UPDATED=%s",
                 i + 1, label, ip, oid, value, state, alert, timestamp);
         } else {
             g_string_append_printf(summary,
-                "[%u] %s | IP=%s | OID=%s | VALUE=%s | STATE=%s | %s | UPDATED=NEVER",
+                "[%u] %s | IP=%s | OID=%s | VALUE=%s | STATE=ON | POLL=%s | %s | UPDATED=NEVER",
                 i + 1, label, ip, oid, value, state, alert);
         }
 
@@ -239,8 +421,8 @@ void dump_raw_snmp_payload_to_ai(AppContext *app) {
 
     /* Copy the payload while holding the same mutex used by the writer. */
     pthread_mutex_lock(&app->SnmpContext.lock);
-    char *payload_copy = app->SnmpContext.payload
-        ? g_strdup(app->SnmpContext.payload)
+    char *payload_copy = app->SnmpContext.forward.snapshot
+        ? g_strdup(app->SnmpContext.forward.snapshot)
         : NULL;
     pthread_mutex_unlock(&app->SnmpContext.lock);
 
@@ -248,6 +430,7 @@ void dump_raw_snmp_payload_to_ai(AppContext *app) {
         DEBUG_PRINT("[%s DEBUG %s]: [%sDump SNMP%s] %sNo Payload to dump!%s\n",
 	    app->ansi.lt_purple, app->ansi.normal, app->ansi.cyan, app->ansi.normal,
             app->ansi.lt_green, app->ansi.normal );
+        append_ai_text(app, "No completed SNMP snapshot available.\n", "body_tag");
         return;
     }
     DEBUG_PRINT("[%s DEBUG %s]: [%sDump SNMP%s] %sRaw Payload: %s%s%s\n", 
@@ -270,33 +453,6 @@ gboolean append_raw_payload_idle(gpointer data) {
 }
 
 
-char *snmp_format_telemetry_payload_old(AppContext *app) {
-    if (!app || !app->SnmpContext.enable_gemini_feed) return NULL;
-
-    GString *xml = g_string_new("<snmp_telemetry>\n");
-    pthread_mutex_lock(&app->SnmpContext.lock);
-
-    for (guint i = 0; i < app->SnmpContext.total_targets; i++) {
-        if (!app->SnmpMetric[i].is_active) continue;
-
-        g_string_append_printf(xml, 
-            "  <target label=\"%s\" ip=\"%s\">\n"
-            "    <oid>%s</oid>\n"
-            "    <value>%s</value>\n"
-            "  </target>\n",
-            app->SnmpMetric[i].label,
-            app->SnmpMetric[i].ip_address,
-            app->SnmpMetric[i].oid_str,
-            app->SnmpMetric[i].last_value[0] ? app->SnmpMetric[i].last_value : "PENDING"
-        );
-    }
-
-    pthread_mutex_unlock(&app->SnmpContext.lock);
-    g_string_append(xml, "</snmp_telemetry>\n");
-
-    return g_string_free(xml, FALSE); // Returns dynamically allocated string
-}
-
 gboolean update_ticker_idle_cb(gpointer data) {
     AppContext *app = (AppContext *)data;
     if (app && app->gui.status_label) {
@@ -316,7 +472,11 @@ gboolean update_ticker_polling_cb(gpointer data) {
 void snmp_poll_all_targets(AppContext *app) {
     if (!app) return;
 
+    pthread_mutex_lock(&app->SnmpContext.lock);
+    guint64 target_revision = app->SnmpContext.forward.target_revision;
+    pthread_mutex_unlock(&app->SnmpContext.lock);
     g_idle_add(update_ticker_polling_cb, app);
+    const int64_t cycle_started = hold_now();
 
     /*
      * IMPORTANT: Never hold SnmpContext.lock while doing network I/O.
@@ -334,6 +494,7 @@ void snmp_poll_all_targets(AppContext *app) {
         char oid_str[sizeof(app->SnmpMetric[i].oid_str)];
         gboolean is_active;
         int target_id;
+        guint64 hold_generation, group_generation = 0;
 
         pthread_mutex_lock(&app->SnmpContext.lock);
         if (i >= app->SnmpContext.total_targets) {
@@ -342,6 +503,19 @@ void snmp_poll_all_targets(AppContext *app) {
         }
 
         is_active = app->SnmpMetric[i].is_active;
+        SnmpHost *metric = &app->SnmpMetric[i];
+        SnmpTimeoutHold *hold = hold_find_locked(app, metric->ip_address, metric->community,
+            is_active && app->SnmpContext.timeout_threshold);
+        if (is_active && app->SnmpContext.timeout_threshold && hold &&
+            snmp_hold_blocked(hold->retry_at, cycle_started)) {
+            // Preserve the last real result/timestamp, but do not reuse it as a fresh sample.
+            metric->sample_valid = FALSE;
+            metric->hold_skipped = TRUE;
+            pthread_mutex_unlock(&app->SnmpContext.lock);
+            continue;
+        }
+        hold_generation = app->SnmpContext.hold_generation;
+        if (hold) group_generation = hold->generation;
         target_id = app->SnmpMetric[i].id;
         snprintf(ip_address, sizeof(ip_address), "%s", app->SnmpMetric[i].ip_address);
         snprintf(community, sizeof(community), "%s", app->SnmpMetric[i].community);
@@ -354,6 +528,7 @@ void snmp_poll_all_targets(AppContext *app) {
         time_t updated = 0;
         guint counter_bits = 0;
         guint64 counter_value = 0;
+        int hold_result = SNMP_HOLD_OTHER;
         result[0] = '\0';
 
         netsnmp_session session, *ss = NULL;
@@ -388,6 +563,8 @@ void snmp_poll_all_targets(AppContext *app) {
             } else {
                 snmp_add_null_var(pdu, name, name_length);
                 int status = snmp_synch_response(ss, pdu, &response);
+                if (status == STAT_TIMEOUT) hold_result = SNMP_HOLD_TIMEOUT;
+                else if (status == STAT_SUCCESS && response) hold_result = SNMP_HOLD_RESPONSE;
                 if (status == STAT_SUCCESS && response && response->errstat == SNMP_ERR_NOERROR) {
                     for (netsnmp_variable_list *vars = response->variables; vars; vars = vars->next_variable) {
                         snprint_value(result, sizeof(result), vars->name, vars->name_length, vars);
@@ -433,6 +610,25 @@ void snmp_poll_all_targets(AppContext *app) {
             snprintf(app->SnmpMetric[i].last_value,
                      sizeof(app->SnmpMetric[i].last_value), "%s", result);
             app->SnmpMetric[i].sample_valid = updated > 0;
+            app->SnmpMetric[i].hold_skipped = FALSE;
+            if (hold_generation == app->SnmpContext.hold_generation &&
+                app->SnmpContext.timeout_threshold) {
+                SnmpTimeoutHold *h = hold_find_locked(app, ip_address, community, FALSE);
+                if (h && group_generation == h->generation) {
+                    int change = snmp_hold_record(app->SnmpContext.timeout_threshold,
+                        app->SnmpContext.timeout_hold_sec, hold_result, hold_now(),
+                        &h->streak, &h->retry_at);
+                    if (change > 0) {
+                        DEBUG_PRINT("[%s DEBUG %s]: [SNMP HOLD] %s%s temporarily held for %us after %u timeout(s)%s\n",
+                            app->ansi.lt_purple, app->ansi.normal, app->ansi.yellow,
+                            ip_address, app->SnmpContext.timeout_hold_sec, h->streak, app->ansi.normal);
+                    } else if (change < 0) {
+                        DEBUG_PRINT("[%s DEBUG %s]: [SNMP HOLD] %s%s responded; normal polling resumed%s\n",
+                            app->ansi.lt_purple, app->ansi.normal, app->ansi.lt_green,
+                            ip_address, app->ansi.normal);
+                    }
+                }
+            }
             app->SnmpMetric[i].counter_bits = counter_bits;
             app->SnmpMetric[i].counter_value = counter_value;
             if (updated > 0) app->SnmpMetric[i].last_updated = updated;
@@ -442,7 +638,8 @@ void snmp_poll_all_targets(AppContext *app) {
 
     /* The worker thread must never touch GTK directly.  Schedule the ticker
      * update on the GTK main context after the poll has completed. */
-    /* Publish the completed SNMP batch to Host Analysis only. */
+    /* Publish independently of the ticker and AI forwarding switch. */
+    snmp_forward_publish(app, target_revision);
     host_analysis_import_snmp(app);
     g_idle_add(update_snmp_ticker_payload_wrapper, app);
     g_idle_add(update_ticker_idle_cb, app);
@@ -452,37 +649,10 @@ void snmp_force_poll(AppContext *app) {
     if (app) snmp_poll_all_targets(app);
 }
 
-char *snmp_format_telemetry_payload(AppContext *app) {
-    if (!app) return NULL;
-
-    GString *xml = g_string_new("<snmp_telemetry>\n");
-    pthread_mutex_lock(&app->SnmpContext.lock);
-
-    for (guint i = 0; i < app->SnmpContext.total_targets; i++) {
-        if (!app->SnmpMetric[i].is_active) continue;
-
-        g_string_append_printf(xml, 
-            "  <target label=\"%s\" ip=\"%s\">\n"
-            "    <oid>%s</oid>\n"
-            "    <value>%s</value>\n"
-            "  </target>\n",
-            app->SnmpMetric[i].label,
-            app->SnmpMetric[i].ip_address,
-            app->SnmpMetric[i].oid_str,
-            app->SnmpMetric[i].last_value[0] ? app->SnmpMetric[i].last_value : "PENDING"
-        );
-    }
-
-    pthread_mutex_unlock(&app->SnmpContext.lock);
-    g_string_append(xml, "</snmp_telemetry>\n");
-
-    return g_string_free(xml, FALSE);
-}
-
 void *snmp_poller_worker(void *data) {
     AppContext *app = (AppContext *)data;
     if (!app) return NULL;
-    SET_THREAD_NAME("aiterm-snmp");
+    SET_THREAD_NAME(AITERM_THREAD_SNMP);
     while (TRUE) {
         // 1. Check if we should stop
         pthread_mutex_lock(&app->SnmpContext.lock);
@@ -509,6 +679,10 @@ void *snmp_poller_worker(void *data) {
                 pthread_mutex_unlock(&app->SnmpContext.lock);
                 break;
             }
+            if (app->SnmpMetric[i].hold_skipped) {
+                pthread_mutex_unlock(&app->SnmpContext.lock);
+                continue;
+            }
             target_id = app->SnmpMetric[i].id;
             snprintf(last_value, sizeof(last_value), "%s", app->SnmpMetric[i].last_value);
             pthread_mutex_unlock(&app->SnmpContext.lock);
@@ -528,36 +702,6 @@ void *snmp_poller_worker(void *data) {
         pthread_mutex_lock(&app->SnmpContext.lock);
         interval = app->SnmpContext.poll_interval_sec;
         pthread_mutex_unlock(&app->SnmpContext.lock);
-
-        // Track last time Gemini was fed SNMP telemetry
-        static time_t last_gemini_flush = 0;
-        time_t now = time(NULL);
-
-        // Set desired flush interval (e.g., 300 seconds = 5 minutes)
-        int gemini_flush_interval = 300; 
-
-        if (app->SnmpContext.enable_gemini_feed && (now - last_gemini_flush >= gemini_flush_interval)) {
-            last_gemini_flush = now;
-            DEBUG_PRINT("[%s DEBUG %s]: [%sSNMP Poller%s] %sFlushing payload to Gemini.%s\n",
-	        app->ansi.lt_purple, app->ansi.normal, app->ansi.cyan, app->ansi.normal,
-                app->ansi.lt_green, app->ansi.normal);
-            snmp_flush_to_gemini(app);
-        }
-
-        gboolean force_feed = FALSE;
-        pthread_mutex_lock(&app->SnmpContext.lock);
-        force_feed = app->SnmpContext.force_gemini_feed;
-        if (force_feed) app->SnmpContext.force_gemini_feed = FALSE;
-        pthread_mutex_unlock(&app->SnmpContext.lock);
-
-        if (force_feed) {
-            last_gemini_flush = now;
-            DEBUG_PRINT("[%s DEBUG %s]: [%sSNMP Poller%s] %sForced Flushing payload to Gemini.%s\n",
-	        app->ansi.lt_purple, app->ansi.normal, app->ansi.cyan, app->ansi.normal,
-                app->ansi.lt_green, app->ansi.normal);
-            snmp_force_poll(app);
-            snmp_flush_to_gemini(app);
-        }
 
         // 5. Wait for next poll interval (or shutdown signal)
         struct timespec wake_time;
@@ -625,4 +769,5 @@ void snmp_stop_poller(AppContext *app) {
     app->SnmpContext.initialized = FALSE;
     g_free(app->SnmpContext.payload);
     app->SnmpContext.payload = NULL;
+    g_clear_pointer(&app->SnmpContext.forward.snapshot, g_free);
 }

@@ -55,12 +55,12 @@ static gboolean gemini_directive_interaction_valid(AppContext *app) {
 void gemini_directive_invalidate(AppContext *app) {
     if (!app) return;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (app->gemini_cache.directive_interaction_id) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sDIRECTIVES%s] %sInvalidating Gemini interaction [%s%s%s]%s.\n",
@@ -73,11 +73,6 @@ void gemini_directive_invalidate(AppContext *app) {
     app->gemini_cache.directive_created_at = 0;
     app->gemini_cache.directive_active = FALSE;
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -184,12 +179,12 @@ static char *gemini_create_directive_interaction(AppContext *app) {
     char *url = gemini_interactions_url(app);
     if (!url) return NULL;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     struct json_object *root = json_object_new_object();
     char *wrapped_directives = xml_wrap_with_type(app, GENERAL_DIRECTIVES, TAG_SYSTEM);
@@ -238,11 +233,6 @@ static char *gemini_create_directive_interaction(AppContext *app) {
     json_object_put(root);
     g_free(url);
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return raw;
 }
@@ -287,12 +277,12 @@ static char *gemini_http_single_attempt(const char *payload, long *out_http_code
     GeminiHttpData *data = (GeminiHttpData *)user_data;
     if (!data || !data->app || !data->url) return NULL;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     CURL *curl_handle;
     CURLcode res;
@@ -338,11 +328,6 @@ static char *gemini_http_single_attempt(const char *payload, long *out_http_code
         *out_http_code = http_code;
     }
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return chunk.memory;
 }
@@ -371,12 +356,12 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
         return ai_provider_budget_error("Gemini direct request exceeds the planned context budget.");
     char url[1024];
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     /* GTK/VTE objects belong to the main thread.  The caller captures the
      * terminal context before launching this worker.  Never query VTE here. */
@@ -475,7 +460,6 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
         g_free(prompt_hash);
         g_string_free(cache_prompt, TRUE);
         g_free(tee_chunk);
-        g_free(lt_pl); g_free(cy); g_free(yl); g_free(gr); g_free(red); g_free(nml);
         json_object_put(user_parts); json_object_put(user_msg);
         json_object_put(contents); json_object_put(root);
         return cached_res;
@@ -533,12 +517,6 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
                     json_object_put(interaction_root);
                     g_free(prompt_hash);
                     g_free(tee_chunk);
-                    g_free(lt_pl);
-                    g_free(cy);
-                    g_free(yl);
-                    g_free(gr);
-                    g_free(red);
-                    g_free(nml);
                     json_object_put(root);
                     return normalized;
                 }
@@ -666,12 +644,6 @@ static char* perform_gemini_request_ex_types_internal(AppContext *app, const cha
     g_free(prompt_hash);
     g_free(tee_chunk);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     /* terminal_context is borrowed here; AIThreadData owns and frees it. */
     json_object_put(root);
@@ -684,8 +656,7 @@ gpointer ai_thread_func(gpointer data) {
     AIThreadData *td = (AIThreadData *)data;
     if (!td) return NULL;
 
-    // Set the thread name
-    SET_THREAD_NAME("aiterm-ai");
+    /* The GLib creator names this worker (manual or investigation). */
 
     char *raw_json = NULL;
 
@@ -766,12 +737,12 @@ char* send_to_gemini(AppContext *app, const char *prompt) {
         ratelimit_wait_if_needed(&app->limiter);
     }
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (g_atomic_int_get(&app->sys.ai_busy)) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sSEND_TO_GEMINI%s]: %sai_busy flag set not executing perform_gemini_request%s\n",
@@ -792,11 +763,6 @@ char* send_to_gemini(AppContext *app, const char *prompt) {
 
     g_free(output);
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return data;
 }
@@ -809,12 +775,12 @@ char* gemini_list_models(AppContext *app) {
     struct json_object *models_array = NULL;
     GString *model_output_str = g_string_new("");
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     chunk.memory = malloc(1);  
     chunk.size = 0;    
@@ -903,11 +869,6 @@ char* gemini_list_models(AppContext *app) {
     free(chunk.memory); 
     curl_global_cleanup();
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return g_string_free(model_output_str, FALSE); 
 }

@@ -86,12 +86,12 @@ static void finished(AppContext *app, const HostSSHResult *result, gpointer data
     HostAnalysisContext *ctx = &app->host_analysis;
     HostDetails persistence_snapshot = {0};
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (ctx->initialized) {
         pthread_mutex_lock(&ctx->mutex);
@@ -135,36 +135,32 @@ static void finished(AppContext *app, const HostSSHResult *result, gpointer data
                 (result->success ? "Incomplete remote Linux response" : "SSH command failed")));
 
     // Added 0.9.14-zeta-4c
-    char *success_val = g_malloc(64);
-    char *failure_val = g_malloc(64);
-    snprintf(success_val, 64, "%sSuccess%s", gr, yl);
-    snprintf(failure_val, 64, "%sFailure%s", red, yl); 
+    char success_val[64];
+    char failure_val[64];
+    snprintf(success_val, sizeof(success_val), "%sSuccess%s", gr, yl);
+    snprintf(failure_val, sizeof(failure_val), "%sFailure%s", red, yl); 
     const char *ok_val = ok ? success_val : failure_val;
     // Now ok_val will either be green 'Success' or a red 'Failure' 
 
     gchar *message = g_strdup_printf("SSH Linux collection %s: %s%s%s\n",
         ok_val, job->hostname,
         ok ? "" : " : ", ok ? "" : (result->error_message ? result->error_message : "Incomplete response or SSH failure"));
-    if (!job->quiet) write_to_ai_pane(app, "Hosts: ",  strip_ansi(message), "system_tag", "body_tag");
+    if (!job->quiet) {
+        gchar *plain = strip_ansi(message);
+        write_to_ai_pane(app, "Hosts: ", plain, "system_tag", "body_tag");
+        g_free(plain);
+    }
     else {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sSSH%s] %sHost Analysis scheduled SSH: %s%s%s", 
 		lt_pl, nml, cy, nml, gr,
 		yl, message, nml);
     }
 
-    g_free(success_val);
-    g_free(failure_val);
 
     g_free(message);
     g_free(job->hostname);
     g_free(job);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 

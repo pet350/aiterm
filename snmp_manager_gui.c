@@ -14,11 +14,19 @@
 
 #include "snmp_manager_gui.h"
 #include "snmp_manager.h"
+#include "snmp_hold_logic.h"
+#include "snmp_forward.h"
 #include "gui.h"
 #include "utils.h"
 #include "commands.h" 
 
 extern AppContext *global_app;
+
+static void on_snmp_forward_settings(GtkButton *button, gpointer data)
+{
+    AppContext *app = data;
+    snmp_forward_settings(app, GTK_WINDOW(gtk_widget_get_toplevel(GTK_WIDGET(button))));
+}
 
 // OID Preset Registry Definition
 typedef struct {
@@ -47,6 +55,7 @@ enum {
     COL_OID,
     COL_VALUE,
     COL_ACTIVE,
+    COL_POLL_STATE,
     NUM_COLUMNS
 };
 
@@ -148,6 +157,9 @@ void refresh_snmp_target_list(SnmpManagerDialog *dlg) {
         const char *value       = row[5] ? row[5] : "PENDING";
         int is_active_int       = row[6] ? atoi(row[6]) : 0;
         const char *active_str  = is_active_int ? "Yes" : "No";
+        char poll_state[64];
+        snmp_hold_target_status(dlg->app, ip, community, is_active_int,
+                                poll_state, sizeof(poll_state));
 
         gtk_list_store_append(dlg->list_store, &iter);
         gtk_list_store_set(dlg->list_store, &iter,
@@ -158,6 +170,7 @@ void refresh_snmp_target_list(SnmpManagerDialog *dlg) {
                            COL_OID, oid,
                            COL_VALUE, value,
                            COL_ACTIVE, active_str,
+                           COL_POLL_STATE, poll_state,
                            -1);
     }
 
@@ -166,6 +179,74 @@ void refresh_snmp_target_list(SnmpManagerDialog *dlg) {
 
     // Sync in-memory poller array with database state
     snmp_load_targets_from_db(dlg->app);
+}
+
+/* Hold controls are on the GTK main thread; settings do not touch SQL. */
+static void on_snmp_hold_settings(GtkWidget *button, gpointer user_data)
+{
+    (void)button;
+    SnmpManagerDialog *dlg = user_data;
+    unsigned threshold, seconds;
+    snmp_hold_get_config(dlg->app, &threshold, &seconds);
+    GtkWidget *dialog = gtk_dialog_new_with_buttons("SNMP Timeout Protection",
+        GTK_WINDOW(dlg->dialog), GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
+        "_Cancel", GTK_RESPONSE_CANCEL, "_Apply", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(dialog), "session-dialog");
+    GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    gtk_style_context_add_class(gtk_widget_get_style_context(content), "session-dialog");
+    GtkWidget *grid = gtk_grid_new();
+    gtk_container_set_border_width(GTK_CONTAINER(grid), 12);
+    gtk_grid_set_row_spacing(GTK_GRID(grid), 8);
+    gtk_grid_set_column_spacing(GTK_GRID(grid), 10);
+    GtkWidget *count = gtk_spin_button_new_with_range(0, SNMP_HOLD_MAX_THRESHOLD, 1);
+    GtkWidget *duration = gtk_spin_button_new_with_range(SNMP_HOLD_MIN_SECONDS, SNMP_HOLD_MAX_SECONDS, 10);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(count), threshold);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(duration), seconds);
+    gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Consecutive timeouts (0 = off):"), 0, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), count, 1, 0, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), gtk_label_new("Hold duration (seconds):"), 0, 1, 1, 1);
+    gtk_grid_attach(GTK_GRID(grid), duration, 1, 1, 1, 1);
+    GtkWidget *note = gtk_label_new("Holds apply to all OIDs with the same address/community.\n"
+        "Changing these settings clears current holds. Resume occurs on the next normal poll.\n"
+        "Use /save config to retain settings; administrative Active flags never change.");
+    gtk_label_set_line_wrap(GTK_LABEL(note), TRUE);
+    gtk_grid_attach(GTK_GRID(grid), note, 0, 2, 2, 1);
+    gtk_box_pack_start(GTK_BOX(content), grid, TRUE, TRUE, 0);
+    gtk_widget_show_all(dialog);
+    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+        snmp_hold_configure(dlg->app, gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(count)),
+                            gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(duration)));
+        refresh_snmp_target_list(dlg);
+    }
+    gtk_widget_destroy(dialog);
+}
+
+static void on_snmp_resume_selected(GtkWidget *button, gpointer user_data)
+{
+    (void)button;
+    SnmpManagerDialog *dlg = user_data;
+    GtkTreeSelection *sel = gtk_tree_view_get_selection(GTK_TREE_VIEW(dlg->tree_view));
+    GtkTreeModel *model = NULL;
+    GList *rows = gtk_tree_selection_get_selected_rows(sel, &model);
+    unsigned cleared = 0;
+    for (GList *r = rows; r; r = r->next) {
+        GtkTreeIter iter;
+        gchar *address = NULL;
+        if (gtk_tree_model_get_iter(model, &iter, r->data)) {
+            gtk_tree_model_get(model, &iter, COL_IP, &address, -1);
+            if (address) cleared += snmp_hold_resume(dlg->app, address);
+            g_free(address);
+        }
+    }
+    if (!rows) {
+        append_ai_text(dlg->app, "Select one or more SNMP targets to clear their host holds.\n", "body_tag");
+        return;
+    }
+    g_list_free_full(rows, (GDestroyNotify)gtk_tree_path_free);
+    char result[128];
+    g_snprintf(result, sizeof(result), "Cleared %u timeout state(s); polling resumes on next cycle.\n", cleared);
+    append_ai_text(dlg->app, result, "body_tag");
+    refresh_snmp_target_list(dlg);
 }
 
 // Show Add SNMP Target Modal Dialog
@@ -535,7 +616,8 @@ void open_snmp_manager_window(AppContext *app) {
                                          G_TYPE_STRING, // COL_COMMUNITY
                                          G_TYPE_STRING, // COL_OID
                                          G_TYPE_STRING, // COL_VALUE
-                                         G_TYPE_STRING  // COL_ACTIVE
+                                         G_TYPE_STRING, // COL_ACTIVE
+                                         G_TYPE_STRING  // COL_POLL_STATE
                                         );
 
     dlg->tree_view = gtk_tree_view_new_with_model(GTK_TREE_MODEL(dlg->list_store));
@@ -599,6 +681,13 @@ void open_snmp_manager_window(AppContext *app) {
     gtk_tree_view_column_set_fixed_width(column, 60);
     gtk_tree_view_append_column(GTK_TREE_VIEW(dlg->tree_view), column);
 
+    // Runtime state is separate from the administrative Active column.
+    column = gtk_tree_view_column_new_with_attributes("Poll state", renderer, "text", COL_POLL_STATE, NULL);
+    gtk_tree_view_column_set_sort_column_id(column, COL_POLL_STATE);
+    gtk_tree_view_column_set_sizing(column, GTK_TREE_VIEW_COLUMN_FIXED);
+    gtk_tree_view_column_set_fixed_width(column, 160);
+    gtk_tree_view_append_column(GTK_TREE_VIEW(dlg->tree_view), column);
+
     // Scrolled Window Container
     GtkWidget *scrolled_window = gtk_scrolled_window_new(NULL, NULL);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scrolled_window), GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
@@ -646,6 +735,10 @@ void open_snmp_manager_window(AppContext *app) {
     gtk_box_pack_start(GTK_BOX(delay_box), delay_val_label, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(vbox), delay_box, FALSE, FALSE, 0);
 
+    GtkWidget *forward_settings = gtk_button_new_with_label("AI Forwarding Settings");
+    gtk_box_pack_start(GTK_BOX(vbox), forward_settings, FALSE, FALSE, 0);
+    g_signal_connect(forward_settings, "clicked", G_CALLBACK(on_snmp_forward_settings), app);
+
     // 2. Button Grid Container
     GtkWidget *button_grid = gtk_grid_new();
     gtk_grid_set_column_homogeneous(GTK_GRID(button_grid), TRUE);
@@ -660,6 +753,8 @@ void open_snmp_manager_window(AppContext *app) {
     GtkWidget *btn_delete  = gtk_button_new_with_label("Delete Target");
     GtkWidget *btn_refresh = gtk_button_new_with_label("Refresh");
     GtkWidget *btn_close   = gtk_button_new_with_label("Close");
+    GtkWidget *btn_hold    = gtk_button_new_with_label("Timeout Protection");
+    GtkWidget *btn_resume  = gtk_button_new_with_label("Resume Selected Host(s)");
 
     // Prevent toggle button from grabbing focus (avoids raising window)
     gtk_widget_set_focus_on_click(btn_toggle, FALSE);
@@ -673,6 +768,11 @@ void open_snmp_manager_window(AppContext *app) {
     gtk_grid_attach(GTK_GRID(button_grid), btn_delete,  0, 1, 1, 1);
     gtk_grid_attach(GTK_GRID(button_grid), btn_refresh, 1, 1, 1, 1);
     gtk_grid_attach(GTK_GRID(button_grid), btn_close,   2, 1, 1, 1);
+
+    gtk_grid_attach(GTK_GRID(button_grid), btn_hold, 0, 2, 1, 1);
+    gtk_grid_attach(GTK_GRID(button_grid), btn_resume, 1, 2, 2, 1);
+    g_signal_connect(btn_hold, "clicked", G_CALLBACK(on_snmp_hold_settings), dlg);
+    g_signal_connect(btn_resume, "clicked", G_CALLBACK(on_snmp_resume_selected), dlg);
 
     // Signals
     g_signal_connect(btn_add, "clicked", G_CALLBACK(on_snmp_add_clicked), dlg);

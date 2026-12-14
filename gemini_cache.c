@@ -68,12 +68,12 @@ void gemini_cache_store(const char *prompt_hash, const char *response_json) {
 void gemini_cache_init(AppContext *app) {
     if (!app) return;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     app->gemini_cache.id = NULL;
     app->gemini_cache.created_at = 0;
@@ -92,11 +92,6 @@ void gemini_cache_init(AppContext *app) {
 	lt_pl, nml, cy, nml, yl,
         red, app->gemini_cache.min_token_threshold, yl, nml);
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -146,12 +141,12 @@ gboolean gemini_cache_create(AppContext *app, struct json_object *contents,
         return FALSE;
     }
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     gboolean success = FALSE;
     struct json_object *root = NULL;
@@ -274,12 +269,6 @@ gboolean gemini_cache_create(AppContext *app, struct json_object *contents,
     }
 
 out:
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     if (root)
         json_object_put(root);
@@ -473,12 +462,12 @@ char *gemini_cache_build_query_payload(AppContext *app, const char *new_prompt_t
 void gemini_cache_invalidate(AppContext *app) {
     if (!app) return;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sCACHE%s] %sManual cache invalidation triggered.%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
@@ -504,12 +493,6 @@ void gemini_cache_invalidate(AppContext *app) {
 
     gemini_cache_clear(app);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 

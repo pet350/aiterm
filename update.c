@@ -227,7 +227,7 @@ gboolean update_gui_with_response(gpointer data) {
             write_to_ai_pane(rd->app, "System: ", target_notice, "cmd_tag", "body_tag");
             g_free(target_notice);
             gtk_label_set_text(GTK_LABEL(rd->app->gui.status_label), "AI is investigating another tab...");
-            g_thread_unref(g_thread_new("ai-investigate", (GThreadFunc)ai_thread_func, followup));
+            g_thread_unref(g_thread_new(AITERM_THREAD_AI_INVESTIGATE, (GThreadFunc)ai_thread_func, followup));
 
             /* The follow-up owns the combined context. Keep the busy flag set
              * until the final response (or bounded next inspection) completes. */
@@ -452,12 +452,12 @@ void on_input_activate(GtkEntry *entry, gpointer data) {
     char *terminal_context = NULL;
     const char *context_source = "none";
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (app->sys.tee_enabled || app->sys.autoreply_enabled) {
         terminal_capture_pending_tee(app);
@@ -509,12 +509,6 @@ void on_input_activate(GtkEntry *entry, gpointer data) {
 
     AIThreadData *td = g_malloc0(sizeof(AIThreadData));
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     td->app = app;
     td->original_prompt = g_strdup(cleaned_text);
@@ -532,7 +526,7 @@ void on_input_activate(GtkEntry *entry, gpointer data) {
         "markers to run commands or request opening/closing tabs. Attribute evidence to its "
         "source and distinguish observations from inference.\n\nUSER REQUEST:\n%s", cleaned_text);
     td->terminal_context = terminal_context;
-    g_thread_unref(g_thread_new("ai_worker", (GThreadFunc)ai_thread_func, td));
+    g_thread_unref(g_thread_new(AITERM_THREAD_AI, (GThreadFunc)ai_thread_func, td));
     g_free(cleaned_text);
 
     gtk_entry_set_text(entry, "");

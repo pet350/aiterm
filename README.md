@@ -8,12 +8,56 @@ normal shell work, persistent MariaDB-backed sessions, AI-assisted
 terminal analysis, optional automatic command execution, SNMP telemetry,
 a provider abstraction, caching, noise filtering, rate limiting,
 export/printing, session-aware configuration, infrastructure monitoring,
-historical resource analysis, cross-host event correlation, and read-only AI-assisted host reporting.
+historical resource analysis, cross-host event correlation, read-only AI-assisted host reporting, and a unified infrastructure health dashboard.
 
-> **Current source tree:** 0.9.15-alpha-3a (Cross-host event correlation) / December 2026\
+> **Current source tree:** 0.9.15-alpha-6a (Infrastructure Health Dashboard) / December 2026\
 > **Primary build system:** GNU Make\
 > **Configuration file:** searched in several locations, falling back to
 > `/etc/aiterm.conf` (see [Configuration](#configuration))
+
+### Alpha-6a: Infrastructure Health Dashboard
+
+Open **Managers → Infrastructure Health Dashboard**, **Health Dashboard** in the
+Host Analysis Manager, or `/hosts dashboard`. `/hosts health [hostname/glob]`
+prints a local summary to the AI pane without invoking a provider. The summary
+counts the entire inventory; the optional case-insensitive glob filters detail
+rows (up to 200 per text output). The GTK view provides hostname search, health
+state, maintenance, held-OID and pending-event filters, sortable non-resource
+columns, selected-host details, and links to existing historical charts and the
+Host Analysis Manager. Auto-refresh is every 15 seconds while mapped, can be
+turned off, and never initiates a collection; the timer is removed on close.
+
+- **Observed:** a fresh successful observation with no current dashboard warning.
+  This is not a guarantee of service health.
+- **Attention:** a fresh resource/service concern, relevant collection failure or
+  hold, or an always-expected host with no fresh evidence. A host with successful
+  SSH and an SNMP failure can be observed by one source but still need attention.
+- **Unknown:** no fresh success and no applicable attention condition. Expected
+  intermittent/unmanaged absence alone does not raise attention.
+- **Paused:** no currently enabled collection path for that row.
+
+The dashboard combines known host records, configured SNMP targets (including
+never-polled and administratively disabled targets), and buffered event hosts.
+Names match case-insensitively with trailing dots removed; IP/hostname aliases
+are not resolved. It snapshots host and SNMP state under separate locks, so
+cross-source data may reflect slightly different collection instants. Freshness
+is the greater of 900 seconds and three configured collection intervals, with
+SNMP using its own polling interval. Restored SSH data is not live evidence.
+Held and skipped OIDs cannot count as fresh successes. An invalid last SNMP
+attempt is displayed as such; its exact failure time is not recorded by the
+poller. Maintenance is displayed separately and does not hide measured faults.
+Pending/reported/acknowledged/suppressed are buffered event delivery counts, not
+counts of currently active faults. Resource columns use the newest fresh local
+or live SSH sample (local on ties); unsupported/missing metrics show `n/a`.
+Dashboard thresholds are instantaneous (memory/disk 90%, swap 50%) and do not
+alter analyzer hysteresis, service policies or acknowledgements. No generic
+SNMP OID-to-resource conversion is attempted. Checkpoint and direct SNMP AI
+mode are also shown. No schema migration, provider requests, extra polls or
+permanent worker threads. Historical chart navigation retains the existing
+asynchronous database query behavior.
+
+Tests: `make test-host-health`, `make test-host-health-snapshot`, and
+`make test-host-health-gui` (requires a display, or `xvfb-run -a make test-host-health-gui`).
 
 The project is built around one principle:
 
@@ -22,6 +66,230 @@ The project is built around one principle:
 > maintain context, and optionally act on explicitly enabled workflows.
 
 ------------------------------------------------------------------------
+
+## Alpha-5a: persistent reporting baselines and event acknowledgements
+
+The change detector and read-only report scheduler now share a private local
+checkpoint. It contains the last analyzer baselines (resource hysteresis,
+uptime, kernel, SSH visibility, service failure/suppression state and SNMP
+link/counter observations), the bounded event queue, monotonically increasing
+event IDs, explicit operator acknowledgements, the automatic event delivery
+cursor and timestamps of successful reports. Successful periodic reports also
+restore the schedule on restart; an overdue periodic report is eligible once,
+not replayed for every missed interval. Manual reports do not advance the
+periodic schedule or acknowledge event batches.
+
+The checkpoint is a versioned, mode-0600 INI file in
+`$XDG_CONFIG_HOME/aiterm/host-report-state-<scope-hash>.ini` (normally
+`~/.config/aiterm/`). The scope hashes the effective UID, local hostname,
+configured database host and database name. It is independent of the current AI
+session. Database credentials, SNMP community strings and AI keys are not
+stored. MariaDB remains the historical telemetry/event store, unchanged.
+`/hosts report status` displays the actual file path and durability state.
+
+The existing analyzer worker writes atomic, durable replacements after each
+analysis pass and after report progress or operator edits, including while
+analysis is idle, disabled or explicitly stopped. It retries failed writes
+at 60-second intervals and makes a final attempt on shutdown. The worker
+serializes a consistent snapshot under the host mutex, then performs file I/O
+outside it. No new permanent threads or database migrations are needed.
+An exclusive advisory lock prevents two instances from overwriting the same
+checkpoint. An inaccessible, invalid or locked checkpoint is preserved;
+monitoring can continue with runtime-only state and a visible warning/status.
+Do not rely on acknowledgement persistence in that mode. A crash before a
+queued checkpoint completes can replay an event, or lose recent edits;
+this is not an exactly-once delivery system. Back up the local state along
+with your configuration if you want to retain it across OS rebuilds.
+
+The baseline table is limited to 16,384 entries; observations older than
+seven days or dated in the future are discarded. A restored baseline is
+comparison context, not fresh telemetry. The first fresh SNMP error-counter
+sample after restart re-establishes the rate baseline without computing a
+cross-restart rate. The most recent 512 events are retained. Restored events
+are historical evidence and excluded from live cross-host correlation.
+Buffered eligible events not successfully delivered or operator-acknowledged
+remain pending after restart. MariaDB history is unaffected by eviction.
+
+```
+/hosts events
+/hosts events xen*
+/hosts events pending
+/hosts events pending xen*
+/hosts events ack 42
+/hosts events clear
+/hosts report status
+```
+
+Each event lists its ID, state (`pending`, `reported`, `operator-ack` or
+`policy-suppressed`) and whether it was restored. `ack ID` affects only that
+buffered event; it does not resolve the fault, change its severity or suppress
+future transitions. `clear` intentionally discards the entire local queue and
+advances past the cleared IDs, but keeps baselines and MariaDB history. The
+**Host Events** button in Host Analysis Manager provides a scrollable list,
+a pending-only filter (apply with Refresh), and an acknowledgement ID entry.
+An acknowledgement invalidates any event report still in preparation;
+already dispatched requests may finish. Periodic/manual reports can still
+mention current conditions associated with acknowledged events.
+
+Successful event reports advance the delivery cursor only after a successful
+provider response. Policy-suppressed and operator-acknowledged entries can be
+skipped locally without an API request. A batch too large for the provider's
+context budget is left pending, rather than acknowledged after truncation.
+The report scheduler status distinguishes the runtime sequence backlog from
+eligible buffered pending events and durable checkpoint state.
+
+See [alpha-5a release notes](RELEASE-alpha-5a.md) and
+`make test-host-report-store`, `make test-host-report`, and
+`make test-host-service-events` for restart and scheduler regressions.
+
+## Alpha-4a: independent SNMP-to-AI forwarding
+
+SNMP collection, the scrolling ticker and direct SNMP AI analysis are now
+separate paths. The poller publishes a completed snapshot; the GTK scheduler
+submits it to the selected provider only when the forwarding policy allows.
+The existing master `send_snmp_payload` preference is retained, and two new
+preferences select automatic versus manual-only operation and the minimum
+interval between automatic submissions.
+
+- Automatic mode forwards only new completed snapshots; a busy provider
+  defers the latest eligible snapshot instead of losing it or queuing every
+  poll. The first eligible snapshot can be sent immediately.
+- Manual-only mode accepts `/snmp force` or `/snmp ai send`, bypassing the
+  automatic interval, without starting another polling cycle. Repeated
+  requests coalesce into one pending manual send.
+- Master off or idle suspension clears pending manual requests and prevents
+  new direct SNMP sends. A request already submitted is allowed to finish.
+- The local `/snmp dump` shows the latest completed snapshot even if the
+  ticker and forwarding are disabled. Snapshots exclude community strings,
+  escape XML text, identify failed measurements and last-success times, and explicitly mark temporary holds.
+- A named `aiterm-snmp-ai` worker owns each in-flight request; the GTK
+  scheduler joins it before shutdown. Results are read-only and retain the
+  SNMP history role. History persistence is skipped if the destination
+  session changed during the request.
+- Managers → SNMP Manager → **AI Forwarding Settings** provides the master
+  switch, automatic checkbox, minimum interval, status and Apply and Send.
+  The existing Toggles menu master switch and `/snmp enable` remain valid.
+
+```text
+/snmp ai status
+/snmp ai on
+/snmp ai auto off
+/snmp ai interval 300
+/snmp ai send
+/snmp ai cancel
+/snmp ai settings
+/save config
+```
+
+```ini
+send_snmp_payload=0
+snmp_ai_auto=1
+snmp_ai_interval_sec=300
+```
+
+The interval is in seconds (10–86400). It is a minimum between submissions,
+not a polling period: unchanged snapshots are not automatically resent.
+Manual sends can intentionally resend the same snapshot and restart the
+minimum automatic interval. On a provider failure the same batch is not
+replayed automatically; explicitly resend or wait for a new batch. The
+scheduler uses monotonic time. Target-definition edits invalidate the
+snapshot until a full cycle with stable target definitions completes.
+
+This switch controls direct SNMP analysis, not all possible disclosure of
+SNMP-derived evidence: independent Host Analysis reports and existing AI
+conversation history may still contain SNMP observations. Configure those
+separately. There is no schema migration or new runtime dependency.
+
+See [alpha-4a release notes](RELEASE-alpha-4a.md), `make test-snmp-forward`
+and `make test-snmp-forward-runtime`.
+
+## Alpha-3a-r4: temporary SNMP timeout protection
+
+This timeout protection originated in alpha-3a-r4 and is retained in alpha-4a.
+Administrative target `is_active` remains independent of runtime polling
+eligibility. By default, three consecutive timed-out GET requests to the same
+configured address (case-insensitive) and SNMP community (case-sensitive)
+trigger a 900-second hold for all of that polling identity's OIDs. The timeout
+count includes completed Net-SNMP requests, not individual internal retries.
+A real SNMP reply resets the streak even if the OID is unsupported. Local
+configuration or transport errors other than `STAT_TIMEOUT` neither count nor
+clear the streak. Different address aliases and communities are independent.
+
+The hold skips subsequent matching OIDs in the current cycle and subsequent
+cycles until the deadline has passed at the beginning of a cycle. The first
+eligible request after expiry serves as the recovery probe. A timeout reopens
+the hold immediately; an SNMP response restores normal polling. Other hosts
+continue normally. Skipped rows retain their last actual result and timestamp,
+are not treated as valid new samples, and are not written again to the target
+value cache. The ticker and direct SNMP payload distinguish temporary holds
+from administrative enable/disable.
+
+The SNMP Manager includes **Poll state**, **Timeout Protection** settings and
+**Resume Selected Host(s)**. The state column is refreshed with the existing
+Refresh action. Clearing a hold (or reaching its expiry) makes the host
+eligible on the next ordinary polling cycle, not an immediate network request.
+
+```text
+/snmp hold status
+/snmp hold threshold 3
+/snmp hold duration 900
+/snmp hold resume hoth.gigaware.lan
+/snmp hold resume *
+/save config
+```
+
+Configuration keys: `snmp_timeout_threshold` (0–100, 0 disables protection)
+and `snmp_timeout_hold_sec` (10–86400 seconds). Changing either setting clears
+runtime timeout state. Holds survive an ordinary target reload for identities
+that still have an enabled OID, but reset at application restart. No database
+schema change or extra thread is required. See
+[release notes](RELEASE-alpha-3a-r4.md) and `make test-snmp-hold`.
+
+## Alpha-3a-r3: human-readable Linux thread names
+
+AITerm-owned threads now have descriptive kernel-visible names, defined in
+`thread_names.h`. Linux limits names to 15 visible bytes; the main thread
+remains `aiterm` so existing `pgrep -x aiterm` and `ps -C aiterm` workflows
+continue to work. POSIX workers use the existing `SET_THREAD_NAME()` helper
+on entry; GLib workers are named at creation. No CPU affinity, priority,
+worker count or scheduling changes are introduced.
+
+```sh
+ps -T -p "$(pgrep -n -x aiterm)" -o pid,tid,psr,pcpu,stat,comm
+top -H -p "$(pgrep -n -x aiterm)"
+make test-thread-names
+```
+
+Names include `aiterm-hostmon`, `aiterm-hostana`, `aiterm-hostdb`,
+`aiterm-snmp`, `aiterm-ai`, `aiterm-ai-inv`, `aiterm-report`, `aiterm-tee`,
+`aiterm-snmp-ai` and `aiterm-upload`. Short-lived database, session, policy
+and directive workers also have role-specific names. GTK/GLib/GIO, graphics
+and other library-owned workers retain their own names. OpenSSH is a child
+process, not an AITerm-owned thread. See [r3 release notes](RELEASE-alpha-3a-r3.md)
+for the complete mapping and validation scope.
+
+## Alpha-3a-r2: memory hygiene and pointer safety
+
+This maintenance revision preserves the GitHub alpha-3a-r1 code-scanning fixes
+and all alpha-3a infrastructure features. ANSI debug formatting now uses
+immutable palette strings, borrowed local references and bounded stack buffers.
+The disabled SNMP ticker reuses its cached text and Unicode buffer instead of
+allocating them every animation tick. Temporary formatting buffers and an
+ANSI-stripped SSH result are also released or avoided.
+
+Optional GCC diagnostic builds (not required for a normal build):
+
+```sh
+make analyzer    # clean build with GCC -fanalyzer
+make asan        # clean build with AddressSanitizer and UndefinedBehaviorSanitizer
+ASAN_OPTIONS=detect_leaks=1 ./aiterm
+make clean && make  # restore normal executable before installation
+```
+
+These builds replace the local executable; do not install an instrumented
+binary as the normal release. Toolkit/driver allocations and analyzer warnings
+require individual investigation. See [r2 release notes](RELEASE-alpha-3a-r2.md)
+for validation scope and outstanding target-system tests.
 
 ## What's New in 0.9.15-alpha-3a
 
@@ -1184,7 +1452,7 @@ Copy Terminal, Paste Terminal
 
 ## Managers
 Session Manager, History Manager, Noise Filter Manager, Policy Manager,
-SNMP Manager, AI Provider Manager, Host Analysis Manager, Host Trends Manager
+SNMP Manager, AI Provider Manager, Host Analysis Manager, Host Trends Manager, Infrastructure Health Dashboard
 
 ## Tools
 Flush Tee Buffer, Open api keys window, Preferences
@@ -1453,9 +1721,17 @@ snmp_poll_interval=60
 /snmp poller start
 /snmp poller restart
 
-/snmp enable on|off|status      (send SNMP payload to AI)
-/snmp force                     (flush SNMP payload to AI now)
-/snmp dump                      (dump raw SNMP data to the AI pane)
+/snmp enable on|off|status      (master forwarding switch)
+/snmp ai on|off|status
+/snmp ai auto on|off
+/snmp ai interval <seconds>
+/snmp ai send|cancel|settings
+/snmp hold status
+/snmp hold threshold <0-100>
+/snmp hold duration <10-86400>
+/snmp hold resume <HOST|*>
+/snmp force                     (queue latest completed snapshot; no extra poll)
+/snmp dump                      (local completed snapshot; no AI request)
 /snmp ticker on|off|status
 ```
 
@@ -1463,8 +1739,9 @@ snmp_poll_interval=60
 was disabled as unreliable). `restart` only starts the poller if it is not
 already running.
 
-SNMP polling and sending SNMP to the AI are separate functions; both must
-be on (with at least one active target) for SNMP data to reach the AI.
+SNMP polling and direct AI forwarding are independent. Direct forwarding
+requires the master enabled and an available completed snapshot. The
+poller and ticker do not require AI forwarding. See Alpha-4a above.
 
 ------------------------------------------------------------------------
 
@@ -1512,6 +1789,8 @@ Local commands in the AI input pane (no AI provider call):
 /hosts analyzer start
 /hosts analyzer stop
 /hosts events xen*
+/hosts events pending
+/hosts events ack 42
 /hosts events clear
 /hosts correlate
 /hosts correlate xen*
@@ -1519,7 +1798,7 @@ Local commands in the AI input pane (no AI provider call):
 
 Use hostnames configured in your own environment. Dump source filters are
 `local`, `snmp`, `ssh`, `systemd` and `database`. Clearing analyzer events
-clears the in-memory buffer, including correlation candidates, not the database history.
+clears the local event buffer and checkpoints the cleared delivery cursor, including removal of buffered correlation candidates, not the database history.
 The correlate command reads the existing event buffer without changing it; see
 [alpha-3a](#whats-new-in-0915-alpha-3a) for the grouping rules.
 
@@ -1669,6 +1948,7 @@ Host Analysis ---> Local analyzer ---> Events
 | `app->host_report` | Reporting settings, scheduler and counters |
 | `app->manager.host_analysis` | Host Analysis Manager window state |
 | `app->manager.host_trends` | Host Trends Manager window state |
+| `app->manager.host_health` | Infrastructure Health Dashboard window state |
 
 Historical trend points and series are structured timestamped numerical
 data, independent of GTK rendering. Future Cairo charts and historical
@@ -1951,6 +2231,14 @@ policy delete <command>
 ``` text
 /snmp cmd list|add|edit|delete ...
 /snmp enable on|off|status
+/snmp ai on|off|status
+/snmp ai auto on|off
+/snmp ai interval <seconds>
+/snmp ai send|cancel|settings
+/snmp hold status
+/snmp hold threshold <0-100>
+/snmp hold duration <10-86400>
+/snmp hold resume <HOST|*>
 /snmp force
 /snmp dump
 /snmp poller start|restart
@@ -2102,6 +2390,8 @@ read_from_global=1
 noise_filter_enabled=0
 debug_mode=0
 send_snmp_payload=0
+snmp_ai_auto=1
+snmp_ai_interval_sec=300
 snmp_ticker_enabled=1
 xml_tagging=0
 load_from_session=0
@@ -2111,6 +2401,8 @@ load_from_session=0
 
 ``` ini
 rpm=20
+snmp_timeout_threshold=3
+snmp_timeout_hold_sec=900
 snmp_poll_interval=60
 ai_retry_enabled=0
 ai_retry_max_retries=3
@@ -2200,12 +2492,15 @@ capturing. Redirect it (`2>file`) or ask from a different tab.
 
 ## SNMP does not produce AI traffic
 
-Check all three layers: poller running, at least one active target, and
-*Send SNMP Payload to AI* on.
+Check that the poller is running, targets are administratively enabled and
+not temporarily held, and the forwarding master is on. Automatic mode
+requires a new completed snapshot and an elapsed minimum interval; manual
+mode requires `/snmp ai send`.
 
 ``` text
 /snmp cmd list
-/snmp enable status
+/snmp hold status
+/snmp ai status
 /snmp ticker status
 /snmp poller start
 ```
@@ -2270,6 +2565,8 @@ default). With `--debug`, look for `aiterm IDLE` messages.
 | `policy_manager_gui.c` / `.h`                | Policy Manager                                  |
 | `snmp_manager.c` / `.h`                      | SNMP engine                                     |
 | `snmp_manager_gui.c` / `.h`                  | SNMP Target Manager                             |
+| `snmp_forward.c` / `.h`                      | Independent snapshot forwarding and controls    |
+| `snmp_forward_logic.c` / `.h`                | Portable forwarding admission rules              |
 | `host_analysis.c` / `.h`                    | Host inventory, local collection and SNMP import |
 | `host_analysis_gui.c` / `.h`                | Host Analysis Manager                           |
 | `host_ssh.c` / `.h`                         | Asynchronous OpenSSH transport                  |
@@ -2280,7 +2577,9 @@ default). With `--debug`, look for `aiterm IDLE` messages.
 | `host_trends.c` / `.h`                      | Historical numerical series and resource statistics |
 | `host_chart.c` / `.h` | Native Cairo plot renderer and interval lookup |
 | `host_trends_gui.c` / `.h` | GTK3 Host Trends Manager |
+| `host_health.c` / `.h`, `host_health_logic.c` / `.h`, `host_health_gui.c` | Read-only health snapshots, classification and GTK dashboard |
 | `host_report.c` / `.h`                      | Asynchronous historical evidence and read-only AI reporting |
+| `host_report_store.c` / `.h`                | Private atomic checkpoint and restart validation |
 | `session_manager.c` / `.h`                   | Session persistence                             |
 | `session_manager_gui.c` / `.h`               | Session Manager                                 |
 | `history_manager_gui.c` / `.h`               | History Manager                                 |
@@ -2366,8 +2665,7 @@ initializes its own tables. See [MariaDB Database](#mariadb-database).
 
 Historical trends currently cover local and SSH resource observations;
 SNMP counter rate analysis, historical trend context in AI reports and
-native charts are future milestones. Runtime analyzer baselines and report
-cursors are not persistent across restarts. Pressure thresholds are fixed,
+native charts are future milestones. Analyzer baselines and report cursors are now checkpointed locally (alpha-5a); older baselines expire and a failed checkpoint can lose recent progress. Pressure thresholds are fixed,
 and disk projections depend on sample coverage and observed growth.
 
 ## Per-tab settings are not wired
@@ -2539,7 +2837,7 @@ See `LICENSE` for the license applicable to this project.
 
 ## Project Status
 
-This README documents the **0.9.15-alpha-3a** source tree, including host roles, service criticality, maintenance windows, cross-host correlation, comparative historical charts, background file analysis, Host DB recovery, historical SNMP counter analysis and read-only AI reporting. The source tree is the authoritative reference for behavior when this document and older historical notes disagree.
+This README documents the **0.9.15-alpha-6a** source tree, including host roles, service criticality, maintenance windows, cross-host correlation, comparative historical charts, background file analysis, Host DB recovery, historical SNMP counter analysis and read-only AI reporting. The source tree is the authoritative reference for behavior when this document and older historical notes disagree.
 
 Project author: Peter Talbott. Source: <https://github.com/pet350/aiterm>
 
@@ -2594,14 +2892,13 @@ using the same `PREFIX`, `DATADIR`, and `MANDIR` values used for installation.
 
 # Development Roadmap
 
-The following milestones are planned after alpha-3a. Alpha-2a (host roles and
-expected availability), alpha-2b (service criticality and maintenance), and
-alpha-3a (cross-host event correlation) are implemented in this source tree.
+The following milestone remains after alpha-5a. Alpha-2a (host roles
+and expected availability), alpha-2b (service criticality and maintenance),
+alpha-3a (cross-host event correlation), alpha-3a-r4 (SNMP timeout protection), and alpha-4a (independent SNMP AI
+forwarding), and alpha-5a (persistent reporting state) are implemented in this source tree.
 
 | Release | Focus |
 |---|---|
-| 0.9.15-alpha-4a | Independent SNMP-to-AI forwarding controls |
-| 0.9.15-alpha-5a | Persistent reporting baselines and acknowledgements |
 | 0.9.15-alpha-6a | Infrastructure health dashboard |
 
 The project aims to keep the terminal fully usable as a normal terminal,

@@ -63,12 +63,12 @@ static GtkWidget *find_vte_in_widget_tree(GtkWidget *widget)
 void execute_next_queued_command(AppContext *app) {
     if (!app || app->aiterm_runtime.is_command_running) return;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (app->aiterm_runtime.pending_autoexec_queue && 
         !g_queue_is_empty(app->aiterm_runtime.pending_autoexec_queue)) {
@@ -125,12 +125,6 @@ void execute_next_queued_command(AppContext *app) {
 		lt_pl, nml, cy, nml, gr, nml);
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -138,12 +132,12 @@ void execute_next_queued_command(AppContext *app) {
 void enqueue_autoexec_payload(AppContext *app, const char *raw_commands) {
     if (!app || !raw_commands) return;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (!app->aiterm_runtime.pending_autoexec_queue) {
         app->aiterm_runtime.pending_autoexec_queue = g_queue_new();
@@ -167,12 +161,6 @@ void enqueue_autoexec_payload(AppContext *app, const char *raw_commands) {
         execute_next_queued_command(app);
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -647,12 +635,12 @@ void on_confirmation_response(GtkDialog *dialog, gint response_id, gpointer user
     AppContext *app = ctx->app;
     int slot_id = ctx->slot_id;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (slot_id < 0 || slot_id >= MAX_DLG || !app->exec_dialog[slot_id].active) {
         g_free(ctx);
@@ -667,23 +655,11 @@ void on_confirmation_response(GtkDialog *dialog, gint response_id, gpointer user
     /* These actions intentionally leave the approval dialog itself open. */
     if (response_id == EXEC_RESPONSE_SHOW_QUEUE) {
         show_autoexec_queue_window(app);
-        g_free(lt_pl);
-        g_free(cy);
-        g_free(yl);
-        g_free(gr);
-        g_free(red);
-        g_free(nml);
         return;
     }
 
     if (response_id == EXEC_RESPONSE_CANCEL_ALL) {
         cancel_all_autoexec(app);
-        g_free(lt_pl);
-        g_free(cy);
-        g_free(yl);
-        g_free(gr);
-        g_free(red);
-        g_free(nml);
         /* cancel_all_autoexec() destroyed this dialog along with every other
          * pending approval window. */
         return;
@@ -741,12 +717,6 @@ void on_confirmation_response(GtkDialog *dialog, gint response_id, gpointer user
     // Resume queue processing for all remaining commands in app->aiterm_runtime.cmd_queue
     process_next_queued_command(app);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -882,12 +852,12 @@ GList* extract_code_blocks(const char *text) {
 void feed_command_to_vte(AppContext *app, const char *cmd) {
     if (!app || !cmd) return;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     // Always resolve the destination from the notebook's CURRENT page.
     // app->gui.terminal_view is a cached pointer and is not safe as the sole
@@ -915,11 +885,6 @@ void feed_command_to_vte(AppContext *app, const char *cmd) {
 		lt_pl, nml, cy, nml, yl,
 		red, cmd, nml);
 
-        g_free(cy);
-        g_free(yl);
-        g_free(gr);
-        g_free(red);
-        g_free(nml);
         return;
     }
 
@@ -934,11 +899,6 @@ void feed_command_to_vte(AppContext *app, const char *cmd) {
 
     vte_terminal_feed_child(vte, exec_str, strlen(exec_str));
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     g_free(exec_str);
 }

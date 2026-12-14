@@ -1,4 +1,11 @@
+// part of the aiterm project
+// host_trends.c
 // AITerm alpha-1f: GTK3 chart window. All widgets and callbacks are main-thread owned.
+// By: Peter Talbott
+// Assisted by: OpenAI
+// aiterm The terminal emulator with an AI Pane
+// October 2026, November 2026, December 2026
+
 #include "host_trends_gui.h"
 #include "host_db.h"
 #include "host_trends.h"
@@ -14,35 +21,42 @@ static const char *metric_name(const HostTrendSeries *s)
     if (!strcmp(s->metric,"disk_pct"))return "Root disk utilization";
     return s->label && *s->label?s->label:s->metric;
 }
+
 static HostTrendSeries *selected(HostTrendsManager *m)
 {
     gint n=gtk_combo_box_get_active(GTK_COMBO_BOX(m->series));
-    return m->data && n>=0 && (guint)n<m->data->len?g_ptr_array_index(m->data,n):NULL;
+    return m->data && n>=0 && (guint)n<m->data->len ? g_ptr_array_index(m->data,n) : NULL;
 }
+
 static gchar *series_id(const HostTrendSeries *s)
 {
     return g_strdup_printf("%s/%s/%s",s->host,s->collector,s->metric);
 }
+
 static gchar *format_time(gint64 t)
 {
     GDateTime *dt=g_date_time_new_from_unix_local(t);
-    gchar *str=dt?g_date_time_format(dt,"%Y-%m-%d %H:%M:%S %Z"):g_strdup("Unknown");
-    if(dt)g_date_time_unref(dt);
+    gchar *str=dt ? g_date_time_format(dt,"%Y-%m-%d %H:%M:%S %Z") : g_strdup("Unknown");
+    if(dt) g_date_time_unref(dt);
     return str;
 }
+
 static gint view_mode(HostTrendsManager *m)
 {
     return gtk_combo_box_get_active(GTK_COMBO_BOX(m->mode));
 }
+
 static const char *series_unit(const HostTrendSeries *s)
 {
-    return g_str_has_suffix(s->metric,"_pct")?"%":!strcmp(s->metric,"uptime_days")?" days":!strcmp(s->collector,"snmp")?" count/s":"";
+    return g_str_has_suffix(s->metric,"_pct") ? "%" : !strcmp(s->metric,"uptime_days") ? " days" : !strcmp(s->collector,"snmp") ? " count/s":"";
 }
+
 static void update_comparison_summary(HostTrendsManager *m)
 {
-    guint shown=host_chart_visible_count(m->comparison), available=m->comparison?m->comparison->len:0;
-    guint stale=0;
-    GHashTable *hosts=g_hash_table_new(g_str_hash,g_str_equal);
+    guint shown = host_chart_visible_count(m->comparison);
+    guint available = m->comparison ? m->comparison->len : 0;
+    guint stale = 0;
+    GHashTable *hosts = g_hash_table_new(g_str_hash,g_str_equal);
     if (m->data) for (guint i=0;i<m->data->len;i++) {
         HostTrendSeries *s=g_ptr_array_index(m->data,i);
         if (s->points->len) g_hash_table_add(hosts,s->host);
@@ -59,6 +73,7 @@ static void update_comparison_summary(HostTrendsManager *m)
     gtk_widget_set_size_request(m->drawing,320,view_mode(m)==2?MAX(240,(gint)(HOST_CHART_BAR_TOP+shown*HOST_CHART_BAR_ROW+HOST_CHART_BAR_BOTTOM)):240);
     gtk_widget_queue_draw(m->drawing);
 }
+
 static void legend_toggled(GtkToggleButton *button,gpointer data)
 {
     HostTrendsManager *m=data;
@@ -67,6 +82,7 @@ static void legend_toggled(GtkToggleButton *button,gpointer data)
     g_array_index(m->comparison,HostChartSelection,i).visible=gtk_toggle_button_get_active(button);
     update_comparison_summary(m);
 }
+
 static void rebuild_comparison(HostTrendsManager *m)
 {
     GList *children=gtk_container_get_children(GTK_CONTAINER(m->legend));
@@ -100,6 +116,7 @@ static void rebuild_comparison(HostTrendsManager *m)
     GtkWidget *viewport=gtk_bin_get_child(GTK_BIN(m->legend_scroll));
     if (viewport) gtk_widget_show(viewport);
 }
+
 static void update_summary(HostTrendsManager *m);
 static void on_view_changed(GtkComboBox *box,gpointer data)
 {
@@ -114,6 +131,7 @@ static void on_view_changed(GtkComboBox *box,gpointer data)
         update_comparison_summary(m);
     } else {gtk_widget_set_size_request(m->drawing,320,240);update_summary(m);}
 }
+
 static void update_summary(HostTrendsManager *m)
 {
     if (view_mode(m)>0) {update_comparison_summary(m);return;}
@@ -141,11 +159,13 @@ static void update_summary(HostTrendsManager *m)
     gtk_label_set_text(GTK_LABEL(m->summary),text->str);g_string_free(text,TRUE);
     gtk_widget_queue_draw(m->drawing);
 }
+
 static void on_series_changed(GtkComboBox *box,gpointer data)
 {
     AppContext *app=data; HostTrendsManager *m=app->manager.host_trends;
     if(m && GTK_WIDGET(box)==m->series && !m->loading)update_summary(m);
 }
+
 static gboolean on_draw(GtkWidget *widget,cairo_t *cr,gpointer data)
 {
     AppContext *app=data;HostTrendsManager *m=app->manager.host_trends;
@@ -158,6 +178,7 @@ static gboolean on_draw(GtkWidget *widget,cairo_t *cr,gpointer data)
     else host_chart_draw(cr,selected(m),m->end,m->hours,w,h,&fg);
     return FALSE;
 }
+
 static gboolean on_motion(GtkWidget *widget,GdkEventMotion *event,gpointer data)
 {
     AppContext *app=data;HostTrendsManager *m=app->manager.host_trends;
@@ -178,12 +199,14 @@ static gboolean on_motion(GtkWidget *widget,GdkEventMotion *event,gpointer data)
     } else gtk_label_set_text(GTK_LABEL(m->hover),"No sample or valid rate interval at this time.");
     return FALSE;
 }
+
 static gboolean on_leave(GtkWidget *widget,GdkEventCrossing *event,gpointer data)
 {
     (void)event;AppContext *app=data;HostTrendsManager *m=app->manager.host_trends;
     if(m && widget==m->drawing)gtk_label_set_text(GTK_LABEL(m->hover),"Move over the plot to inspect a sample or interval.");
     return FALSE;
 }
+
 static void chart_result(AppContext *app,const HostChartResult *result,const char *error,gpointer data)
 {
     HostTrendsManager *m=app->manager.host_trends;
@@ -236,6 +259,7 @@ static void chart_result(AppContext *app,const HostChartResult *result,const cha
     gtk_widget_set_sensitive(m->series,m->data && m->data->len>0);
     update_summary(m);
 }
+
 static void load_data(AppContext *app)
 {
     HostTrendsManager *m=app->manager.host_trends;if(!m)return;
@@ -254,11 +278,13 @@ static void load_data(AppContext *app)
     gtk_label_set_text(GTK_LABEL(m->status),"Loading history asynchronously... Previous chart remains visible until the query finishes.");
     host_db_query_chart(app,*pattern?pattern:"*",hours[period],gtk_combo_box_get_active(GTK_COMBO_BOX(m->kind))==1,chart_result,GUINT_TO_POINTER(generation));
 }
+
 static void on_load(GtkWidget *widget,gpointer data)
 {
     (void)widget;AppContext *app=data;HostTrendsManager *m=app->manager.host_trends;
     if(m && !m->loading)load_data(app);
 }
+
 static void on_destroy(GtkWidget *widget,gpointer data)
 {
     AppContext *app=data;HostTrendsManager *m=app->manager.host_trends;
@@ -268,11 +294,13 @@ static void on_destroy(GtkWidget *widget,gpointer data)
     if(m->data)g_ptr_array_unref(m->data);
     g_free(m);
 }
+
 static GtkWidget *left_label(const char *text)
 {
     GtkWidget *w=gtk_label_new(text);gtk_label_set_xalign(GTK_LABEL(w),0);
     gtk_label_set_line_wrap(GTK_LABEL(w),TRUE);return w;
 }
+
 void host_trends_manager_show_host(AppContext *app,const char *pattern)
 {
     if(!app || !app->gui.window)return;
@@ -340,6 +368,7 @@ void host_trends_manager_show_host(AppContext *app,const char *pattern)
     gtk_box_pack_start(GTK_BOX(root),footer,FALSE,FALSE,0);
     gtk_widget_show_all(m->window);update_summary(m);load_data(app);
 }
+
 void host_trends_manager_show(AppContext *app){host_trends_manager_show_host(app,NULL);}
 void host_trends_manager_shutdown(AppContext *app)
 {

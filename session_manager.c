@@ -38,12 +38,12 @@ void write_to_ai_pane_wrapper(AppContext *app, char *data) {
 void session_sync_booleans_to_db(AppContext *app) {
     if (!app || !app->session.session_uuid) return;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     pthread_mutex_lock(&app->access.db_mutex);
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sSession Sync Booleans%s] %sLocked DB Mutex.%s\n",
@@ -83,21 +83,16 @@ void session_sync_booleans_to_db(AppContext *app) {
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sSession Sync Booleans%s] %sUnlocked DB Mutex.%s\n",
 		lt_pl, nml, cy, nml, yl, nml);
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 void session_init(AppContext *app) {
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     /* db_init_mutex/db_init_cond are initialized by main() BEFORE the
      * database worker is created.  They must never be initialized here
@@ -195,22 +190,17 @@ void session_init(AppContext *app) {
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sSESSION_INIT%s] %sUnblocked SESSION Mutex%s\n",
 	lt_pl, nml, cy, nml, yl, nml);
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
 void session_sync_to_db(AppContext *app) {
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     // 1. Get the cache content
     char *data = app->session.history_cache->str;
@@ -226,12 +216,6 @@ void session_sync_to_db(AppContext *app) {
 	lt_pl, nml, cy, nml, gr,
 	red, strlen(data), gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -274,12 +258,12 @@ gpointer session_db_worker(gpointer data) {
     uuid_generate_random(new_uuid);
     uuid_unparse_lower(new_uuid, new_uuid_str);
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
 
     pthread_mutex_lock(&app->access.db_mutex);
@@ -469,12 +453,6 @@ gpointer session_db_worker(gpointer data) {
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sSESSION_DB_WORKER%s]: %sUnlocked DB mutex%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     if (std->arg) g_free(std->arg);
     if (std) g_free(std);

@@ -1,4 +1,11 @@
-/* Dedicated, read-only file analysis worker. No GTK access from worker. */
+// Part of project: aiterm
+// file_upload.c
+// Functions for uploading files to AI 
+// By: Peter Talbott
+// With assistance from OpenAI
+// Dedicated, read-only file analysis worker. No GTK access from worker.
+// December 2026
+
 #include "file_upload.h"
 #include "ai_provider.h"
 #include "update.h"
@@ -8,13 +15,17 @@
 #include <sys/stat.h>
 #include <errno.h>
 #include <string.h>
+
 #define FILE_UPLOAD_MAX (1024U * 1024U)
+
 static GPrivate current_upload = G_PRIVATE_INIT(NULL);
+
 gboolean file_upload_worker_active(void) { return g_private_get(&current_upload) != NULL; }
 gboolean file_upload_cancelled(void) {
     FileUploadJob *job = g_private_get(&current_upload);
     return job && g_atomic_int_get(&job->cancelled);
 }
+
 void file_upload_progress(guint completed, guint total) {
     FileUploadJob *job = g_private_get(&current_upload);
     if (job) {
@@ -22,10 +33,12 @@ void file_upload_progress(guint completed, guint total) {
         g_atomic_int_set(&job->completed_chunks, (gint)completed);
     }
 }
+
 int file_upload_curl_progress(void *data, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_off_t un) {
     (void)data; (void)dt; (void)dn; (void)ut; (void)un;
     return file_upload_cancelled() ? 1 : 0;
 }
+
 static gchar *read_text(FileUploadJob *job) {
     int fd = open(job->filename, O_RDONLY | O_NONBLOCK);
     struct stat st;
@@ -49,6 +62,7 @@ static gchar *read_text(FileUploadJob *job) {
     }
     return g_string_free(text, FALSE);
 }
+
 static gpointer upload_worker(gpointer data) {
     FileUploadJob *job = data;
     AppContext *app = job->app;
@@ -71,6 +85,7 @@ static gpointer upload_worker(gpointer data) {
     g_atomic_int_set(&job->done, 1);
     return NULL;
 }
+
 static void finish_upload(AppContext *app, gboolean display) {
     FileUploadContext *ctx = &app->file_upload;
     FileUploadJob *job = ctx->job;
@@ -86,6 +101,7 @@ static void finish_upload(AppContext *app, gboolean display) {
     g_free(job->result); g_free(job->filename); g_free(job);
     g_atomic_int_set(&app->sys.is_processing, 0);
 }
+
 static gboolean upload_tick(gpointer data) {
     AppContext *app = data;
     FileUploadContext *ctx = &app->file_upload;
@@ -98,6 +114,7 @@ static gboolean upload_tick(gpointer data) {
         total ? g_strdup_printf("File analysis: %d/%d passes complete (/upload cancel)", done, total) : g_strdup("Preparing file analysis... (/upload cancel)");
     update_status_label(app, msg); g_free(msg); return G_SOURCE_CONTINUE;
 }
+
 void file_upload_start(AppContext *app, const char *filename) {
     ai_provider_config_lock(app);
     gboolean directives_pending = app->provider_runtime.directives_pending;
@@ -109,7 +126,7 @@ void file_upload_start(AppContext *app, const char *filename) {
     job->app = app; job->filename = g_strdup(filename);
     app->file_upload.job = job;
     GError *err = NULL;
-    app->file_upload.worker = g_thread_try_new("aiterm-upload", upload_worker, job, &err);
+    app->file_upload.worker = g_thread_try_new(AITERM_THREAD_UPLOAD, upload_worker, job, &err);
     if (!app->file_upload.worker) {
         job->result = g_strdup(err ? err->message : "Unable to start upload worker.");
         g_clear_error(&err); finish_upload(app, TRUE); return;
@@ -117,6 +134,7 @@ void file_upload_start(AppContext *app, const char *filename) {
     app->file_upload.timer = g_timeout_add(200, upload_tick, app);
     write_to_ai_pane(app, "System: ", "Background file analysis started. /upload status or /upload cancel", "system_tag", "body_tag");
 }
+
 void file_upload_status(AppContext *app, const char *args) {
     (void)args;
     FileUploadJob *job = app->file_upload.job;
@@ -124,11 +142,13 @@ void file_upload_status(AppContext *app, const char *args) {
     gchar *msg = job ? g_strdup_printf("%s: %d/%d passes complete%s", name, g_atomic_int_get(&job->completed_chunks), g_atomic_int_get(&job->total_chunks), g_atomic_int_get(&job->cancelled) ? " (cancelling)" : "") : g_strdup("No active file analysis.");
     write_to_ai_pane(app, "Upload: ", msg, "system_tag", "body_tag"); g_free(msg); g_free(name);
 }
+
 void file_upload_cancel(AppContext *app, const char *args) {
     (void)args;
     if (app->file_upload.job) g_atomic_int_set(&app->file_upload.job->cancelled, 1);
     file_upload_status(app, NULL);
 }
+
 void file_upload_shutdown(AppContext *app) {
     if (app->file_upload.timer) { g_source_remove(app->file_upload.timer); app->file_upload.timer = 0; }
     if (app->file_upload.job) { g_atomic_int_set(&app->file_upload.job->cancelled, 1); finish_upload(app, FALSE); }

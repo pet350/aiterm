@@ -113,12 +113,12 @@ static char* send_to_openai_ex_types_internal(AppContext *app, const char *promp
     if (!cap || (terminal_context && strlen(terminal_context) > cap))
         return ai_provider_budget_error("OpenAI-compatible direct request exceeds the planned context budget.");
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     const ProviderConfig *provider = ai_provider_current_config(app);
 
@@ -219,12 +219,6 @@ static char* send_to_openai_ex_types_internal(AppContext *app, const char *promp
 
     g_free(url);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     json_object_put(root);
     return raw_response;
@@ -250,24 +244,18 @@ char* send_to_openai_ex(AppContext *app, const char *prompt, const char *termina
 }
 
 char* send_to_openai(AppContext *app, const char *prompt, const char *terminal_context) {
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sSend to OpenAI%s] %sPrompt=[%s%ld%s] Bytes, Terminal=[%s%ld%s] Bytes.%s\n",
 	lt_pl, nml, cy, nml, gr,
 	red, strlen(prompt), gr,
 	red, strlen(terminal_context), gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return send_to_openai_ex_types(app, prompt, terminal_context, TRUE, TAG_USER, TAG_LOG_DUMP);
 }

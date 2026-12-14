@@ -20,6 +20,7 @@
 #include "host_db.h"
 #include "host_report.h"
 #include "host_trends_gui.h"
+#include "host_health.h"
 #include "config.h"
 #include "utils.h"
 
@@ -212,6 +213,41 @@ static void on_correlations(GtkButton *button,gpointer data)
     g_free(result);g_free(pattern);
 }
 
+/* Event acknowledgement is a local operator action, not an AI command. */
+static void on_report_events(GtkButton *button,gpointer data)
+{
+    (void)button;HostManager *m=data;
+    GtkWidget *dialog=gtk_dialog_new_with_buttons("Host Events",GTK_WINDOW(m->window),
+        GTK_DIALOG_MODAL|GTK_DIALOG_DESTROY_WITH_PARENT,"Close",GTK_RESPONSE_CLOSE,
+        "Refresh",GTK_RESPONSE_APPLY,"Acknowledge ID",GTK_RESPONSE_ACCEPT,NULL);
+    gtk_style_context_add_class(gtk_widget_get_style_context(dialog),"session-dialog");
+    gtk_window_set_default_size(GTK_WINDOW(dialog),840,460);
+    GtkWidget *box=gtk_dialog_get_content_area(GTK_DIALOG(dialog));
+    GtkWidget *pending=gtk_check_button_new_with_label("Pending automatic reports only");
+    GtkWidget *scroll=gtk_scrolled_window_new(NULL,NULL),*view=gtk_text_view_new();
+    GtkWidget *entry=gtk_entry_new(),*notice=gtk_label_new("Acknowledging an event does not resolve the fault or erase history.");
+    gtk_entry_set_placeholder_text(GTK_ENTRY(entry),"Event ID (number after #)");
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(view),FALSE);gtk_text_view_set_monospace(GTK_TEXT_VIEW(view),TRUE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view),GTK_WRAP_WORD_CHAR);
+    gtk_container_add(GTK_CONTAINER(scroll),view);
+    gtk_box_pack_start(GTK_BOX(box),pending,FALSE,FALSE,4);
+    gtk_box_pack_start(GTK_BOX(box),scroll,TRUE,TRUE,4);
+    gtk_box_pack_start(GTK_BOX(box),entry,FALSE,FALSE,4);
+    gtk_box_pack_start(GTK_BOX(box),notice,FALSE,FALSE,4);
+    gtk_widget_show_all(dialog);
+    for(;;){
+        gchar *events=host_analyzer_events_filtered(m->app,"*",gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(pending)));
+        gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(view)),events,-1);g_free(events);
+        gint response=gtk_dialog_run(GTK_DIALOG(dialog));
+        if(response==GTK_RESPONSE_ACCEPT){
+            gboolean ok=host_analyzer_ack_text(m->app,gtk_entry_get_text(GTK_ENTRY(entry)));
+            gtk_label_set_text(GTK_LABEL(notice),ok?"Acknowledged locally; checkpoint queued. See Report Status for durability.":"Invalid or unavailable event ID.");
+            if(ok)gtk_entry_set_text(GTK_ENTRY(entry),"");
+        }else if(response!=GTK_RESPONSE_APPLY)break;
+    }
+    gtk_widget_destroy(dialog);
+}
+
 static void on_policy_edit(GtkButton *button,gpointer data)
 {
     (void)button;HostManager *m=data;
@@ -324,18 +360,18 @@ static void on_ssh_test_complete(AppContext *app, const HostSSHResult *result, g
     /* Do not retain the manager pointer: the window may close before SSH finishes. */
     gchar *host = data;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
-    char *SUCCESS_VAL=g_malloc(64);
-    char *FAILURE_VAL=g_malloc(64);
+    char SUCCESS_VAL[64];
+    char FAILURE_VAL[64];
 
-    snprintf(SUCCESS_VAL, 64, "%sSUCCESS%s", gr, nml);
-    snprintf(FAILURE_VAL, 64, "%sFAILURE%s", red, nml);
+    snprintf(SUCCESS_VAL, sizeof(SUCCESS_VAL), "%sSUCCESS%s", gr, nml);
+    snprintf(FAILURE_VAL, sizeof(FAILURE_VAL), "%sFAILURE%s", red, nml);
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sSSH%s] %sHost Analysis SSH test %s%s%s : %s %s(exit=%s%d%s) %s.\n",
 	lt_pl, nml, cy, nml, yl,
@@ -344,15 +380,8 @@ static void on_ssh_test_complete(AppContext *app, const HostSSHResult *result, g
         red, result->exit_status, yl, nml);
 
     g_free(host);
-    g_free(SUCCESS_VAL);
-    g_free(FAILURE_VAL);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
+
 
 }
 
@@ -681,6 +710,12 @@ void host_analysis_manager_show(AppContext *app)
     gtk_widget_set_tooltip_text(correlations,"Show cross-host event candidates in the details pane (hostname search scope; peers may be outside filter)");
     g_signal_connect(correlations,"clicked",G_CALLBACK(on_correlations),m);
     gtk_box_pack_start(GTK_BOX(policy_actions),correlations,TRUE,TRUE,0);
+    GtkWidget *events=gtk_button_new_with_label("Host Events");
+    g_signal_connect(events,"clicked",G_CALLBACK(on_report_events),m);
+    gtk_box_pack_start(GTK_BOX(policy_actions),events,TRUE,TRUE,0);
+    GtkWidget *health=gtk_button_new_with_label("Health Dashboard");
+    g_signal_connect_swapped(health,"clicked",G_CALLBACK(host_health_manager_show),app);
+    gtk_box_pack_start(GTK_BOX(policy_actions),health,TRUE,TRUE,0);
     gtk_widget_show_all(m->window);
     host_manager_reload(m);
 }

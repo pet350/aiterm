@@ -40,3 +40,16 @@ host_analysis_enabled=1
 host_report_periodic=1
 host_report_events=1
 host_report_interval_minutes=60
+
+# Runtime SNMP timeout protection (0 threshold disables it)
+snmp_timeout_threshold=3
+snmp_timeout_hold_sec=900
+# SNMP collection, ticker and direct AI forwarding are independent.
+# Existing master switch: 0 blocks all new direct SNMP AI sends.
+send_snmp_payload=0
+# 0 = manual-only, 1 = automatic + manual (when master enabled).
+snmp_ai_auto=1
+# Minimum automatic interval, not poll interval. Range: 10-86400 sec.
+snmp_ai_interval_sec=300
+snmp_poll_interval=60
+snmp_ticker_enabled=1

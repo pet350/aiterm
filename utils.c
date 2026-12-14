@@ -35,6 +35,7 @@
 #include "gemini.h"
 #include "ai_provider.h"
 #include "snmp_manager.h"
+#include "snmp_forward_logic.h"
 #include "xml_tagging.h"
 
 // Added 0.9.10-zeta
@@ -51,12 +52,12 @@ void check_for_root(void) {
 // Added 0.9.9-beta
 // Helper function to read and execute a single .sql file
 int execute_sql_file(MYSQL *conn, const char *filepath) {
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     FILE *f = fopen(filepath, "rb");
     if (!f) {
@@ -114,12 +115,6 @@ int execute_sql_file(MYSQL *conn, const char *filepath) {
 
     free(buffer);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return 1;
 }
@@ -146,12 +141,12 @@ static int sql_file_filter(const struct dirent *entry) {
 int init_db_from_directory(MYSQL *conn, const char *dirpath) {
     struct dirent **namelist;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     int n = scandir(dirpath, &namelist, sql_file_filter, alphasort);
 
@@ -194,12 +189,6 @@ int init_db_from_directory(MYSQL *conn, const char *dirpath) {
     }
     free(namelist);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return overall_success;
 }
@@ -207,50 +196,38 @@ int init_db_from_directory(MYSQL *conn, const char *dirpath) {
 // Added 0.9.9-beta
 void init_colors(AppContext *app) {
     check_debug_tty(app);
-    if (app->sys.debug_color && app->sys.debug_tty && !app->sys.force_bw) {
-        app->ansi.red		= g_strdup(ANSI_RED);
-        app->ansi.yellow	= g_strdup(ANSI_YELLOW);
-        app->ansi.green		= g_strdup(ANSI_GREEN);
-        app->ansi.blue		= g_strdup(ANSI_BLUE);
-        app->ansi.purple	= g_strdup(ANSI_PURPLE);
-        app->ansi.orange	= g_strdup(ANSI_ORANGE);
-        app->ansi.cyan		= g_strdup(ANSI_CYAN);
-        app->ansi.lt_red	= g_strdup(ANSI_LT_RED);
-        app->ansi.lt_green	= g_strdup(ANSI_LT_GREEN);
-        app->ansi.lt_blue	= g_strdup(ANSI_LT_BLUE);
-        app->ansi.lt_purple	= g_strdup(ANSI_LT_PURPLE);
-        app->ansi.normal	= g_strdup(ANSI_NORMAL);
-    } else {
-        // Initialize with empty strings
-        app->ansi.red           = g_strdup("");
-        app->ansi.yellow        = g_strdup("");
-        app->ansi.green         = g_strdup("");
-        app->ansi.blue          = g_strdup("");
-        app->ansi.purple        = g_strdup("");
-        app->ansi.orange        = g_strdup("");
-        app->ansi.cyan          = g_strdup("");
-        app->ansi.lt_red        = g_strdup("");
-        app->ansi.lt_green      = g_strdup("");
-        app->ansi.lt_blue       = g_strdup("");
-        app->ansi.lt_purple     = g_strdup("");
-        app->ansi.normal        = g_strdup("");
-    }
+    /* Palette strings have static storage duration. Reinitializing colors
+     * must not leak or invalidate a worker's previously captured color. */
+    const gboolean enabled = app->sys.debug_color && app->sys.debug_tty && !app->sys.force_bw;
+    app->ansi.red = enabled ? ANSI_RED : "";
+    app->ansi.yellow = enabled ? ANSI_YELLOW : "";
+    app->ansi.green = enabled ? ANSI_GREEN : "";
+    app->ansi.blue = enabled ? ANSI_BLUE : "";
+    app->ansi.purple = enabled ? ANSI_PURPLE : "";
+    app->ansi.orange = enabled ? ANSI_ORANGE : "";
+    app->ansi.cyan = enabled ? ANSI_CYAN : "";
+    app->ansi.lt_red = enabled ? ANSI_LT_RED : "";
+    app->ansi.lt_green = enabled ? ANSI_LT_GREEN : "";
+    app->ansi.lt_blue = enabled ? ANSI_LT_BLUE : "";
+    app->ansi.lt_purple = enabled ? ANSI_LT_PURPLE : "";
+    app->ansi.normal = enabled ? ANSI_NORMAL : "";
 }
 
-// Added 0.9.9-beta
+// Retained for lifecycle API compatibility; there is no heap ownership.
 void cleanup_colors(AppContext *app) {
-    g_free(app->ansi.red);
-    g_free(app->ansi.yellow);
-    g_free(app->ansi.green);
-    g_free(app->ansi.blue);
-    g_free(app->ansi.purple);
-    g_free(app->ansi.orange);
-    g_free(app->ansi.cyan);
-    g_free(app->ansi.lt_red);
-    g_free(app->ansi.lt_green);
-    g_free(app->ansi.lt_blue);
-    g_free(app->ansi.lt_purple);
-    g_free(app->ansi.normal);
+    if (!app) return;
+    app->ansi.red = "";
+    app->ansi.yellow = "";
+    app->ansi.green = "";
+    app->ansi.blue = "";
+    app->ansi.purple = "";
+    app->ansi.orange = "";
+    app->ansi.cyan = "";
+    app->ansi.lt_red = "";
+    app->ansi.lt_green = "";
+    app->ansi.lt_blue = "";
+    app->ansi.lt_purple = "";
+    app->ansi.normal = "";
 }
 
 // Added 0.9.9-beta
@@ -361,6 +338,8 @@ void initialize_booleans(AppContext *app) {
     app->sys.is_network_available = FALSE;
     app->sys.auto_execute_enabled = FALSE;
     app->SnmpContext.enable_gemini_feed = FALSE;
+    app->SnmpContext.forward.automatic = TRUE;
+    app->SnmpContext.forward.interval_sec = SNMP_FORWARD_DEFAULT_SEC;
     app->session.cfg_loaded_write_to_global = FALSE;
     app->session.cfg_loaded_read_from_global = FALSE;
 
@@ -627,12 +606,12 @@ void init_provider_config(AppContext *app) {
     if (saved_query_key) provider_replace_string(&provider->query_key_name, saved_query_key);
     if (saved_key_in_query) provider->api_key_in_query = TRUE;
 
-    char *lt_pl = g_strdup(app->ansi.lt_purple);
-    char *cy = g_strdup(app->ansi.cyan);
-    char *yl = g_strdup(app->ansi.yellow);
-    char *gr = g_strdup(app->ansi.green);
-    char *red = g_strdup(app->ansi.red);
-    char *nml = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     if (env_base_url && *env_base_url) provider_replace_string(&provider->base_url, env_base_url);
     if (env_endpoint && *env_endpoint) provider_replace_string(&provider->endpoint, env_endpoint);
@@ -657,12 +636,6 @@ void init_provider_config(AppContext *app) {
     g_free(saved_auth_header);
     g_free(saved_auth_scheme);
     g_free(saved_query_key);
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 }
 // This is the actual definition where the memory is allocated
 HistoryEntry history[5];
@@ -680,14 +653,15 @@ char* get_uuid_filter(AppContext *app) {
 
 // Worker thread function for database initialization
 void* init_db_thread_worker(void *data) {
+    SET_THREAD_NAME(AITERM_THREAD_DB_INIT);
     AppContext *app = (AppContext*)data;
 
-     char *lt_pl   = g_strdup(app->ansi.lt_purple);
-     char *cy      = g_strdup(app->ansi.cyan);
-     char *yl      = g_strdup(app->ansi.yellow);
-     char *gr      = g_strdup(app->ansi.green);
-     char *red      = g_strdup(app->ansi.red);
-     char *nml      = g_strdup(app->ansi.normal);
+     const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+     const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+     const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+     const char *gr G_GNUC_UNUSED = app->ansi.green;
+     const char *red G_GNUC_UNUSED = app->ansi.red;
+     const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     // CRITICAL: Initialize thread-specific MySQL memory
     mysql_thread_init();
@@ -712,12 +686,6 @@ void* init_db_thread_worker(void *data) {
     // CRITICAL: Clean up thread-specific MySQL memory
     mysql_thread_end();
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return NULL;
 }
@@ -745,12 +713,12 @@ void display_all_history(AppContext *app) {
         goto cleanup;
     }
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     // LOCK: Ensure only one thread uses the database pipe at a time
     pthread_mutex_lock(&global_app->access.db_mutex);
@@ -816,18 +784,18 @@ void display_all_history(AppContext *app) {
 // Rewritten 0.8.4-delta
 // Modified 0.8.5-gamma for target uuid
 void* db_worker_thread(void *arg) {
-     char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-     char *cy      = g_strdup(global_app->ansi.cyan);
-     char *yl      = g_strdup(global_app->ansi.yellow);
-     char *gr      = g_strdup(global_app->ansi.green);
-     char *red      = g_strdup(global_app->ansi.red);
-     char *nml      = g_strdup(global_app->ansi.normal);
+    DBWorkerData *data = (DBWorkerData *)arg;
+    SET_THREAD_NAME(data && data->is_tee ? AITERM_THREAD_DB_TEE : AITERM_THREAD_DB_HISTORY);
+     const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+     const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+     const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+     const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+     const char *red G_GNUC_UNUSED = global_app->ansi.red;
+     const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s ENTER arg%s=%s%p%s\n",
 	lt_pl, nml, cy, nml, yl, nml, gr, arg, nml);
     mysql_thread_init();
-    DBWorkerData *data = (DBWorkerData *)arg;
-    SET_THREAD_NAME("aiterm-db");
     DEBUG_PRINT("[%s DEBUG %s]: [%sWORKER%s]%s data=%s%p%s terminal=%s%p%s ai_analysis=%s%p%s user=%s%p%s ai=%s%p%s uuid=%s%p%s\n",
                 lt_pl, nml, cy, nml, yl, 
 		red, (void*)data,yl,
@@ -1080,11 +1048,6 @@ void* db_worker_thread(void *arg) {
 
     mysql_thread_end();
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
     return NULL;
 }
 
@@ -1112,12 +1075,12 @@ int init_remote_db(AppContext *app) {
     app->database.global_db_conn = mysql_init(NULL);
     if (app->database.global_db_conn == NULL) return 0;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     // === NEW: Set a 3-second connection timeout ===
     unsigned int timeout = 3; // 3 seconds
@@ -1180,11 +1143,6 @@ int init_remote_db(AppContext *app) {
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sDB%s] %sinit_remote_db sequence fully complete!%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return 1;
 }
@@ -1233,12 +1191,12 @@ void load_history_to_gemini(AppContext *app, struct json_object *contents_array,
     gsize used_bytes = 0;
     mysql_thread_init();
 
-    char *lt_pl = g_strdup(app->ansi.lt_purple);
-    char *cy = g_strdup(app->ansi.cyan);
-    char *yl = g_strdup(app->ansi.yellow);
-    char *gr = g_strdup(app->ansi.green);
-    char *red = g_strdup(app->ansi.red);
-    char *nml = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     pthread_mutex_lock(&app->access.db_mutex);
     DEBUG_PRINT("[%s DEBUG %s]: [%sLOAD_HISTORY_TO_GEMINI%s]: %sLocked DB Mutex%s\n",
@@ -1304,12 +1262,6 @@ void load_history_to_gemini(AppContext *app, struct json_object *contents_array,
     DEBUG_PRINT("[%s DEBUG %s]: [%sLOAD_HISTORY_TO_GEMINI%s]: %sUnlocked DB Mutex%s\n",
                 lt_pl, nml, cy, nml, yl, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
     mysql_thread_end();
 }
 
@@ -1338,12 +1290,12 @@ char* strip_ansi(const char *input) {
     if (!output)
         return NULL;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     const unsigned char *p = (const unsigned char *)input;
     size_t j = 0;
@@ -1410,12 +1362,6 @@ char* strip_ansi(const char *input) {
 	red, len, gr,
 	red, out_len, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return output;
 }
@@ -1554,12 +1500,12 @@ void save_tab_event_to_history(const char *text) {
 void save_tee_to_history(const char *terminal_text, const char *ai_analysis, const char *history_role) {
     extern AppContext *global_app;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (!global_app || !terminal_text || !global_app->session.session_uuid) {
         DEBUG_PRINT("[ %sDEBUG%s ]: [%sTEE_SAVE%s]%s WARNING: %sInvalid inputs detected. Aborting.%s\n",
@@ -1646,21 +1592,11 @@ void save_tee_to_history(const char *terminal_text, const char *ai_analysis, con
         g_free(data->session_uuid);
         g_free(data->history_role);
 
-        g_free(cy);
-        g_free(yl);
-        g_free(gr);
-        g_free(red);
-        g_free(nml);
 
         free(data);
         return;
     }
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     pthread_detach(thread_id);
 }
@@ -1674,12 +1610,12 @@ void load_history_to_api(AppContext *app, struct json_object *messages_array, gs
     mysql_thread_init();
     pthread_mutex_lock(&app->access.db_mutex);
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     gsize used_bytes = 0;
     guint count = 0;
@@ -1770,11 +1706,6 @@ void load_history_to_api(AppContext *app, struct json_object *messages_array, gs
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sLOAD_HISTORY_TO_API%s] %sUnlocked DB Mutex%s\n",
 		lt_pl, nml, cy, nml, gr, nml);
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     mysql_thread_end();
 }
@@ -1840,12 +1771,12 @@ char* strip_blank_lines(const char *input_text) {
         return g_strdup("");
     }
 
-     char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-     char *cy      = g_strdup(global_app->ansi.cyan);
-     char *yl      = g_strdup(global_app->ansi.yellow);
-     char *gr      = g_strdup(global_app->ansi.green);
-     char *red     = g_strdup(global_app->ansi.red);
-     char *nml     = g_strdup(global_app->ansi.normal);
+     const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+     const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+     const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+     const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+     const char *red G_GNUC_UNUSED = global_app->ansi.red;
+     const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     long in_len = strlen(input_text);
     char *noise_result = noise_filter_apply(global_app, input_text);
@@ -1892,12 +1823,6 @@ char* strip_blank_lines(const char *input_text) {
     DEBUG_PRINT("[%s DEBUG %s]: [%sBLANK_LINES%s]%s RETURN result=[%s%p%s] len=[%s%zu%s]%s\n",
 	lt_pl, nml, cy,nml, yl, red, (void*)clean_result, yl, red, clean_result ? strlen(clean_result) : 0, yl, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return clean_result;
 }
@@ -1912,12 +1837,12 @@ void print_version(AppContext *app) {
 // Updated 0.9.6-omega
 void on_initialization_complete(AppContext *app) {
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     if (app->sys.is_initializing) {
         app->sys.is_initializing = false;
@@ -1926,11 +1851,6 @@ void on_initialization_complete(AppContext *app) {
         fflush(stderr);
     }
 
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -1951,12 +1871,12 @@ gboolean on_app_startup_prime(gpointer user_data) {
     AppContext *app = (AppContext *)user_data;
     if (!app) return G_SOURCE_REMOVE;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sINIT%s]: %sPriming selected AI provider asynchronously after GTK loop start...%s\n",
 	lt_pl, nml, cy, nml, yl, nml);
@@ -1969,12 +1889,6 @@ gboolean on_app_startup_prime(gpointer user_data) {
         on_initialization_complete(app);
     }
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
     return G_SOURCE_REMOVE;
 }

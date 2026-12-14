@@ -28,67 +28,67 @@
 #include "environment.h"
 #include "host_analysis.h"
 #include "host_report.h"
+#include "snmp_manager.h"
+#include "snmp_hold_logic.h"
+#include "snmp_forward.h"
 
 static const char *CONFIG_FILE_VERSION="1.3";
 
-static char* LOADED_PREFIX(AppContext *app) {
-    int len = 64;
-    char *out = g_malloc(len);
+/* Each expansion owns a separate stack buffer for its enclosing block.
+ * No heap allocation or shared static scratch buffer is needed. */
+static char *format_loaded_prefix(AppContext *app, char *out, size_t len) {
     snprintf(out, len, "[%s DEBUG %s]: [%sLoaded%s]%s",
         app->ansi.lt_purple, app->ansi.normal, app->ansi.cyan, app->ansi.normal, app->ansi.yellow);
     return out;
 }
 
 // Return ansi colored debug and decrypted
-static char* DECRYPTED_PREFIX(AppContext *app) {
-    int len = 128;
-    char *out = g_malloc(len);
+static char *format_decrypted_prefix(AppContext *app, char *out, size_t len) {
     snprintf(out, len, "[%s DEBUG %s]: [%sDECRYPTED%s]  [%sAES_256_CBC%s] %s",
         app->ansi.lt_purple, app->ansi.normal, app->ansi.cyan, app->ansi.normal, app->ansi.lt_red, app->ansi.normal, app->ansi.yellow);
     return out;
 }
 
 // Return ansi colored debug override
-static char* OVERRIDE_PREFIX(AppContext *app) {
-    int len = 128;
-    char *out = g_malloc(len);
+static char *format_override_prefix(AppContext *app, char *out, size_t len) {
     snprintf(out, len, "[%s DEBUG %s]: [%sOVERRIDE%s] %s",
         app->ansi.lt_purple, app->ansi.normal, app->ansi.lt_red, app->ansi.normal, app->ansi.yellow); 
     return out;
 }
 
 // Return ansi green "On"
-static char* ON_VAL(AppContext *app) {
-    int len = 32;
-    char *out = g_malloc(len);
+static char *format_on_val(AppContext *app, char *out, size_t len) {
     snprintf(out, len, "%sOn%s", app->ansi.green, app->ansi.yellow);
     return out;
 }
 
 // Return ansi red "Off"
-static char* OFF_VAL(AppContext *app) {
-    int len = 32;
-    char *out = g_malloc(len);
+static char *format_off_val(AppContext *app, char *out, size_t len) {
     snprintf(out, len, "%sOff%s", app->ansi.red, app->ansi.yellow);
     return out;
 }
 
-static char* SKIP_VAL(AppContext *app) {
-    int len = 128;
-    char *out = g_malloc(len);
+static char *format_skip_val(AppContext *app, char *out, size_t len) {
     snprintf(out, len, "[%s DEBUG %s]: [%sSKIP%s] %s",
 	app->ansi.lt_purple, app->ansi.normal, app->ansi.cyan, app->ansi.normal, app->ansi.yellow);
     return out;
 }
 
+#define LOADED_PREFIX(app) format_loaded_prefix((app), (char[64]){0}, 64)
+#define DECRYPTED_PREFIX(app) format_decrypted_prefix((app), (char[128]){0}, 128)
+#define OVERRIDE_PREFIX(app) format_override_prefix((app), (char[128]){0}, 128)
+#define ON_VAL(app) format_on_val((app), (char[32]){0}, 32)
+#define OFF_VAL(app) format_off_val((app), (char[32]){0}, 32)
+#define SKIP_VAL(app) format_skip_val((app), (char[128]){0}, 128)
+
 // Function to save config file
 void save_config(AppContext *app) {
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     FILE *fp = fopen(CONFIG_FILE, "w");
 
@@ -155,11 +155,15 @@ void save_config(AppContext *app) {
     fprintf(fp, "read_from_global=%d\n", app->session.read_from_global);
     fprintf(fp, "noise_filter_enabled=%d\n", app->sys.noise_filter_enabled);
     fprintf(fp, "debug_mode=%d\n", app->sys.debug_mode);
-    fprintf(fp, "send_snmp_payload=%d\n", app->SnmpContext.enable_gemini_feed);
+    fprintf(fp, "send_snmp_payload=%d\n", app->idle.suspended ? app->idle.saved_snmp_payload : app->SnmpContext.enable_gemini_feed);
+    fprintf(fp, "snmp_ai_auto=%d\nsnmp_ai_interval_sec=%d\n", app->SnmpContext.forward.automatic, app->SnmpContext.forward.interval_sec);
     fprintf(fp, "host_report_periodic=%d\nhost_report_events=%d\nhost_report_interval_minutes=%u\n", app->host_report.periodic_enabled, app->host_report.event_enabled, app->host_report.interval_minutes);
     fprintf(fp, "host_analysis_enabled=%d\n", app->idle.suspended ? app->idle.saved_host_analysis : host_analysis_is_enabled(app));
     fprintf(fp, "snmp_ticker_enabled=%d\n", app->sys.snmp_ticker_enabled);
     fprintf(fp, "snmp_poll_interval=%d\n",app->SnmpContext.poll_interval_sec);
+    unsigned hold_threshold, hold_seconds;
+    snmp_hold_get_config(app, &hold_threshold, &hold_seconds);
+    fprintf(fp, "snmp_timeout_threshold=%u\nsnmp_timeout_hold_sec=%u\n", hold_threshold, hold_seconds);
     fprintf(fp, "xml_tagging=%d\n", app->xml.tagging_enabled);
     fprintf(fp, "ai_retry_enabled=%d\n", app->retry_config.is_enabled);
     fprintf(fp, "ai_retry_max_retries=%d\n", app->retry_config.max_retries);
@@ -173,12 +177,6 @@ void save_config(AppContext *app) {
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sConfig%s] %sSettings saved to aiterm.conf%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -413,10 +411,22 @@ void load_config(AppContext *app) {
         	DEBUG_PRINT("%s  Rate limit enabled: [%s]%s\n", LOADED_PREFIX(app),
 			ratelimit_enabled_val, app->ansi.normal);
         } else if (strstr(line, "send_snmp_payload=")) {
-                app->SnmpContext.enable_gemini_feed  = atoi(strchr(line, '=') + 1);
+                gboolean enabled = atoi(strchr(line, '=') + 1) != 0;
+                if (app->idle.suspended) app->idle.saved_snmp_payload = enabled;
+                else snmp_forward_set_enabled(app, enabled);
                 const char *SnmpContext_enable_gemini_feed_val = app->SnmpContext.enable_gemini_feed  ? ON_VAL(app) : OFF_VAL(app);
                 DEBUG_PRINT("%s  Send SNMP Payload: [%s]%s\n", LOADED_PREFIX(app),
 			SnmpContext_enable_gemini_feed_val, app->ansi.normal);
+        } else if (g_str_has_prefix(line, "snmp_ai_auto=")) {
+                const char *value = strchr(line, '=') + 1;
+                if (!strcmp(value, "0") || !strcmp(value, "1"))
+                    snmp_forward_set_auto(app, *value == '1');
+                else DEBUG_PRINT("[ DEBUG ]: [SNMP Forward] Invalid snmp_ai_auto; use 0 or 1.\n");
+        } else if (g_str_has_prefix(line, "snmp_ai_interval_sec=")) {
+                int seconds;
+                if (snmp_forward_parse_interval(strchr(line, '=') + 1, &seconds))
+                    snmp_forward_set_interval(app, seconds);
+                else DEBUG_PRINT("[ DEBUG ]: [SNMP Forward] Invalid interval; use 10-86400 seconds.\n");
         } else if (g_str_has_prefix(line, "host_report_periodic=")) {
                 host_report_configure(app, atoi(strchr(line, '=')+1)!=0, app->host_report.event_enabled, app->host_report.interval_minutes);
         } else if (g_str_has_prefix(line, "host_report_events=")) {
@@ -432,10 +442,27 @@ void load_config(AppContext *app) {
                 const char *snmp_ticker_enabled_val = app->sys.snmp_ticker_enabled ? ON_VAL(app) : OFF_VAL(app);
                 DEBUG_PRINT("%s  SNMP Ticker Enabled: [%s]%s\n", LOADED_PREFIX(app), 
 			snmp_ticker_enabled_val, app->ansi.normal);
+        } else if (g_str_has_prefix(line, "snmp_timeout_threshold=") ||
+                   g_str_has_prefix(line, "snmp_timeout_hold_sec=")) {
+                unsigned threshold, seconds, n;
+                snmp_hold_get_config(app, &threshold, &seconds);
+                gboolean is_threshold = g_str_has_prefix(line, "snmp_timeout_threshold=");
+                if (snmp_hold_parse(strchr(line, '=') + 1,
+                        is_threshold ? 0 : SNMP_HOLD_MIN_SECONDS,
+                        is_threshold ? SNMP_HOLD_MAX_THRESHOLD : SNMP_HOLD_MAX_SECONDS, &n)) {
+                    snmp_hold_configure(app, is_threshold ? n : threshold,
+                                        is_threshold ? seconds : n);
+                    DEBUG_PRINT("%s  SNMP timeout protection: [%u timeouts / %us]%s\n",
+                                LOADED_PREFIX(app), is_threshold ? n : threshold,
+                                is_threshold ? seconds : n, app->ansi.normal);
+                } else {
+                    DEBUG_PRINT("%s  Invalid SNMP timeout protection setting; keeping previous value.%s\n",
+                                LOADED_PREFIX(app), app->ansi.normal);
+                }
         } else if (strstr(line, "snmp_poll_interval=")) {
                 app->SnmpContext.poll_interval_sec = atoi(strchr(line, '=') + 1);
-                char *poll_interval_val = g_malloc(32);
-                snprintf(poll_interval_val, 32, "%s%d%s", app->ansi.cyan, app->SnmpContext.poll_interval_sec, app->ansi.yellow); 
+                char poll_interval_val[32];
+                snprintf(poll_interval_val, sizeof(poll_interval_val), "%s%d%s", app->ansi.cyan, app->SnmpContext.poll_interval_sec, app->ansi.yellow); 
                 DEBUG_PRINT("%s  SNMP Poll Interval: [%s]%s\n", LOADED_PREFIX(app), 
 			poll_interval_val, app->ansi.normal);
         } else if (strstr(line, "rpm=")) {
@@ -487,8 +514,8 @@ void load_config(AppContext *app) {
         } else if (strstr(line, "ai_retry_max_retries=")) {
                 app->retry_config.max_retries = atoi(strchr(line, '=') + 1);
                 app->retry_state.config.max_retries = app->retry_config.max_retries;
-		char *MAX_RETRY_VAL = g_malloc(64);
-                snprintf(MAX_RETRY_VAL, 32, "%s%d%s", app->ansi.cyan, 
+		char MAX_RETRY_VAL[64];
+                snprintf(MAX_RETRY_VAL, sizeof(MAX_RETRY_VAL), "%s%d%s", app->ansi.cyan, 
 			app->retry_config.max_retries, app->ansi.yellow);
                 DEBUG_PRINT("%s  AI Retry Max Attempts [%s] %s\n", LOADED_PREFIX(app), 
 			MAX_RETRY_VAL, app->ansi.normal);
@@ -527,5 +554,12 @@ void load_config(AppContext *app) {
     }
     g_free(legacy_api_key);
     fclose(fp);
+    const char *snmp_auto_env = environment_get_config_override("snmp_ai_auto");
+    const char *snmp_interval_env = environment_get_config_override("snmp_ai_interval_sec");
+    if (snmp_auto_env && (!strcmp(snmp_auto_env, "0") || !strcmp(snmp_auto_env, "1")))
+        snmp_forward_set_auto(app, *snmp_auto_env == '1');
+    int snmp_seconds;
+    if (snmp_interval_env && snmp_forward_parse_interval(snmp_interval_env, &snmp_seconds))
+        snmp_forward_set_interval(app, snmp_seconds);
     sync_toggle_ui_elements(app);
 }

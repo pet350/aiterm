@@ -12,6 +12,7 @@
 
 void bin_to_hex(const unsigned char *bin, size_t len, char *hex);
 void hex_to_bin(const char *hex, unsigned char *bin);
+
 char* hex_to_decrypt(const char *hex_encrypted, const char *master_key);
 char* crypt_to_hex(const char *plaintext, const char *master_key);
 

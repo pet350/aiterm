@@ -40,12 +40,12 @@ void record_ssh_timing(HostSSHJob *job, const HostSSHResult *result)
 {
     if (!job->app->host_analysis.initialized) return;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     HostAnalysisContext *ctx = &job->app->host_analysis;
     pthread_mutex_lock(&ctx->mutex);
@@ -68,10 +68,10 @@ void record_ssh_timing(HostSSHJob *job, const HostSSHResult *result)
     if (host) snapshot = *host;
     pthread_mutex_unlock(&ctx->mutex);
     if (snapshot.hostname[0]) host_db_save_timing(job->app, &snapshot);
-    char *SUCCESS_VAL = g_malloc(64);
-    char *FAIL_VAL = g_malloc(64);
-    snprintf(SUCCESS_VAL, 64, "%sSUCCESS%s", gr, nml);
-    snprintf(FAIL_VAL, 64, "%sFAILED%s", red, nml);
+    char SUCCESS_VAL[64];
+    char FAIL_VAL[64];
+    snprintf(SUCCESS_VAL, sizeof(SUCCESS_VAL), "%sSUCCESS%s", gr, nml);
+    snprintf(FAIL_VAL, sizeof(FAIL_VAL), "%sFAILED%s", red, nml);
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sSSH%s] %sHost SSH [%s%s%s] : %s %selapsed=%s%u ms%s, limit=%s%u s%s, exit=%s%d%s\n",
 	lt_pl, nml, cy, nml, gr,
         red, job->hostname, gr,
@@ -80,15 +80,7 @@ void record_ssh_timing(HostSSHJob *job, const HostSSHResult *result)
 	yl, job->timeout_seconds, gr, 
 	red, result->exit_status, nml);
 
-    g_free(SUCCESS_VAL);
-    g_free(FAIL_VAL);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 

@@ -18,6 +18,8 @@
 #include "commands.h"
 #include "toggles.h"
 #include "host_analysis.h"
+#include "snmp_forward.h"
+#include "snmp_manager.h"
 
 #define IDLE_DEFAULT_TIMEOUT_MINUTES 10U
 #define IDLE_CHECK_INTERVAL_MS       1000U
@@ -58,7 +60,7 @@ void idle_force_toggles_off(AppContext *app)
     app->sys.ratelimit_enabled          = FALSE;
     app->session.read_from_global       = FALSE;
     app->session.write_to_global        = FALSE;
-    app->SnmpContext.enable_gemini_feed = FALSE;
+    snmp_forward_set_enabled(app, FALSE);
     host_analysis_set_enabled(app, FALSE);
     app->sys.snmp_ticker_enabled        = FALSE;
     app->retry_config.is_enabled        = FALSE;
@@ -89,7 +91,7 @@ void idle_restore_toggle_state(AppContext *app)
     app->sys.ratelimit_enabled          = app->idle.saved_ratelimit;
     app->session.read_from_global       = app->idle.saved_session_read_global;
     app->session.write_to_global        = app->idle.saved_session_write_global;
-    app->SnmpContext.enable_gemini_feed = app->idle.saved_snmp_payload;
+    snmp_forward_set_enabled(app, app->idle.saved_snmp_payload);
     host_analysis_set_enabled(app, app->idle.saved_host_analysis);
     app->sys.snmp_ticker_enabled        = app->idle.saved_snmp_ticker;
     app->retry_config.is_enabled        = app->idle.saved_ai_retry;
@@ -101,7 +103,8 @@ void idle_restore_toggle_state(AppContext *app)
             g_timeout_add(150, update_snmp_ticker_scroll, app);
         g_source_set_name_by_id(app->gui.snmp_ticker_timer_id,
                                 "aiterm-snmp-ticker");
-        cmd_force_snmp_flush(app, NULL);
+        /* Refresh the local ticker only: never trigger an AI send on wake. */
+        update_snmp_ticker_payload_wrapper(app);
     }
 }
 
@@ -158,22 +161,16 @@ void idle_log(AppContext *app, const char *message)
 {
     if (!app || !message) return;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     DEBUG_PRINT("[ %sDEBUG%s ]: [%saiterm IDLE%s]: %s%s%s\n", 
 	lt_pl, nml, cy, nml, red, message, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 
@@ -181,12 +178,12 @@ void idle_suspend(AppContext *app)
 {
     if (!app || app->idle.suspended) return;
 
-    char *lt_pl   = g_strdup(global_app->ansi.lt_purple);
-    char *cy      = g_strdup(global_app->ansi.cyan);
-    char *yl      = g_strdup(global_app->ansi.yellow);
-    char *gr      = g_strdup(global_app->ansi.green);
-    char *red     = g_strdup(global_app->ansi.red);
-    char *nml     = g_strdup(global_app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = global_app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = global_app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = global_app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = global_app->ansi.green;
+    const char *red G_GNUC_UNUSED = global_app->ansi.red;
+    const char *nml G_GNUC_UNUSED = global_app->ansi.normal;
 
     /* Snapshot exactly what was enabled immediately before suspension. */
     idle_save_toggle_state(app);
@@ -201,24 +198,18 @@ void idle_suspend(AppContext *app)
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sIdle%s] %sNo user activity detected.%s toggle systems suspended.%s\n",
 	lt_pl, nml, cy, nml, red, yl, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 }
 
 void idle_resume(AppContext *app)
 {
     if (!app || !app->idle.suspended) return;
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     idle_restore_toggle_state(app);
     app->idle.suspended = FALSE;
@@ -229,12 +220,6 @@ void idle_resume(AppContext *app)
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sIdle%s] %sUser activity detected.%s previous toggle states restored.%s\n",
 	lt_pl, nml, cy, nml, gr, yl, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 }
 
 static gboolean idle_watchdog(gpointer user_data)
@@ -323,12 +308,12 @@ void idle_init(AppContext *app)
     /* Enabled defaults on for existing configurations. */
     if (!app->idle.initialized) { app->idle.enabled = TRUE; app->idle.initialized = TRUE; }
 
-    char *lt_pl   = g_strdup(app->ansi.lt_purple);
-    char *cy      = g_strdup(app->ansi.cyan);
-    char *yl      = g_strdup(app->ansi.yellow);
-    char *gr      = g_strdup(app->ansi.green);
-    char *red     = g_strdup(app->ansi.red);
-    char *nml     = g_strdup(app->ansi.normal);
+    const char *lt_pl G_GNUC_UNUSED = app->ansi.lt_purple;
+    const char *cy G_GNUC_UNUSED = app->ansi.cyan;
+    const char *yl G_GNUC_UNUSED = app->ansi.yellow;
+    const char *gr G_GNUC_UNUSED = app->ansi.green;
+    const char *red G_GNUC_UNUSED = app->ansi.red;
+    const char *nml G_GNUC_UNUSED = app->ansi.normal;
 
     app->idle.suspended = FALSE;
     app->idle.last_activity_us = g_get_monotonic_time();
@@ -341,12 +326,6 @@ void idle_init(AppContext *app)
     DEBUG_PRINT("[ %sDEBUG%s ]: [%sIdle%s] %swatchdog started.%s\n",
 	lt_pl, nml, cy, nml, gr, nml);
 
-    g_free(lt_pl);
-    g_free(cy);
-    g_free(yl);
-    g_free(gr);
-    g_free(red);
-    g_free(nml);
 
 }
 

@@ -15,6 +15,7 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
+#include "thread_names.h"
 #include "host_db.h"
 #include "host_analyzer.h"
 #include "host_analysis.h"
@@ -319,6 +320,7 @@ void host_analysis_set_enabled(AppContext *app, gboolean enabled)
 
 static void *host_analysis_collector_main(void *argument)
 {
+    SET_THREAD_NAME(AITERM_THREAD_COLLECTOR);
     AppContext *app = argument;
     HostAnalysisContext *context = &app->host_analysis;
 
